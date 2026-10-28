@@ -10,6 +10,7 @@ import {
   setCachedChannelId,
 } from "@/lib/static-cache";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { checkPackingFeasibility } from "@/lib/packing-service";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -54,10 +55,21 @@ async function getProductAvailableStock(productId: string): Promise<number> {
   let stock = 0;
   for (const m of movementSums) {
     const qty = m._sum.quantity || 0;
-    if (m.type === "PURCHASE" || m.type === "OPENING" || m.type === "RETURN") {
+    if (
+      m.type === "PURCHASE" ||
+      m.type === "OPENING" ||
+      m.type === "RETURN" ||
+      m.type === "PACKING_OUTPUT"
+    ) {
       stock += qty;
-    } else if (m.type === "SALE" || m.type === "WASTAGE") {
+    } else if (
+      m.type === "SALE" ||
+      m.type === "WASTAGE" ||
+      m.type === "PACKING_CONSUMPTION"
+    ) {
       stock -= qty;
+    } else if (m.type === "REVERSAL") {
+      stock += qty;
     }
   }
   return Math.max(0, stock);
@@ -341,16 +353,26 @@ export async function POST(req: Request) {
     if (product) {
       availableStock = await getProductAvailableStock(product.id);
       if (qty > availableStock) {
+        const shortage = qty - availableStock;
+        const feasibility = await checkPackingFeasibility(product.id, shortage).catch(() => null);
+
         return withPerfHeaders(
           NextResponse.json(
             {
-              error: `Stock Mismatch: Requested ${qty} units, but only ${availableStock} units of "${product.name}" (${product.sku}) are available in inventory. Please adjust order quantity or restock inventory first.`,
+              error: `Stock Mismatch: Requested ${qty} units, but only ${availableStock} units of "${product.name}" (${product.sku}) are available in finished goods inventory. ${
+                feasibility?.isFeasible
+                  ? `However, sufficient bulk material and packaging are available to pack ${shortage} units immediately in Production & Packing!`
+                  : `Please check bulk material or packaging inventory to create a packing batch.`
+              }`,
               stockMismatch: true,
               insufficientStock: true,
               sku: product.sku,
               productName: product.name,
               availableStock,
               requestedQuantity: qty,
+              shortage,
+              canBePacked: feasibility?.isFeasible || false,
+              packingFeasibility: feasibility,
             },
             { status: 400 }
           ),

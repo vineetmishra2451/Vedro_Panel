@@ -176,6 +176,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const category = searchParams.get("category");
     const search = searchParams.get("search");
+    const itemType = searchParams.get("itemType");
 
     // Ensure catalog products exist (cached in-memory for warm lambdas)
     await perf.step("bootstrap", () => ensureDefaultProducts());
@@ -187,6 +188,7 @@ export async function GET(req: Request) {
           where: {
             companyId: DEFAULT_COMPANY_ID,
             isActive: true,
+            ...(itemType ? { itemType: itemType as any } : {}),
             ...(category && category !== "ALL"
               ? { category: { name: { contains: category, mode: "insensitive" } } }
               : {}),
@@ -203,6 +205,8 @@ export async function GET(req: Request) {
             id: true,
             sku: true,
             name: true,
+            itemType: true,
+            density: true,
             unit: true,
             hsnCode: true,
             costPricePaise: true,
@@ -219,7 +223,7 @@ export async function GET(req: Request) {
               },
             },
           },
-          orderBy: { sku: "asc" },
+          orderBy: [{ itemType: "asc" }, { sku: "asc" }],
         }),
         prisma.inventoryMovement.findMany({
           where: { companyId: DEFAULT_COMPANY_ID },
@@ -231,8 +235,10 @@ export async function GET(req: Request) {
             costPricePaise: true,
             reference: true,
             reason: true,
+            lotNumber: true,
+            packingBatchId: true,
             createdAt: true,
-            product: { select: { sku: true, name: true, unit: true } },
+            product: { select: { sku: true, name: true, unit: true, itemType: true } },
           },
           orderBy: { createdAt: "desc" },
           take: 50,
@@ -243,14 +249,28 @@ export async function GET(req: Request) {
     // Calculate dynamic available stock for each product
     let totalInventoryValuePaise = 0;
     let totalUnitsInStock = 0;
+    let bulkMaterialsValuePaise = 0;
+    let packagingMaterialsValuePaise = 0;
+    let finishedGoodsValuePaise = 0;
 
     const formattedProducts = dbProducts.map((p) => {
       let stock = 0;
       for (const m of p.inventoryMovements) {
-        if (m.type === "PURCHASE" || m.type === "OPENING" || m.type === "RETURN") {
+        if (
+          m.type === "PURCHASE" ||
+          m.type === "OPENING" ||
+          m.type === "RETURN" ||
+          m.type === "PACKING_OUTPUT"
+        ) {
           stock += m.quantity;
-        } else if (m.type === "SALE" || m.type === "WASTAGE") {
+        } else if (
+          m.type === "SALE" ||
+          m.type === "WASTAGE" ||
+          m.type === "PACKING_CONSUMPTION"
+        ) {
           stock -= m.quantity;
+        } else if (m.type === "REVERSAL") {
+          stock += m.quantity;
         }
       }
       stock = Math.max(0, stock);
@@ -259,6 +279,14 @@ export async function GET(req: Request) {
       const productValuation = stock * effectiveCost;
       totalInventoryValuePaise += productValuation;
       totalUnitsInStock += stock;
+
+      if (p.itemType === "BULK_MATERIAL") {
+        bulkMaterialsValuePaise += productValuation;
+      } else if (p.itemType === "PACKAGING_MATERIAL") {
+        packagingMaterialsValuePaise += productValuation;
+      } else {
+        finishedGoodsValuePaise += productValuation;
+      }
 
       const gst = p.taxCode
         ? p.taxCode.cgstRate + p.taxCode.sgstRate
@@ -270,6 +298,8 @@ export async function GET(req: Request) {
         id: p.id,
         sku: p.sku,
         name: p.name,
+        itemType: p.itemType,
+        density: p.density,
         category: p.category?.name || (p.sku.includes("GHEE") ? "Dairy & Clarified Butter" : p.sku.includes("OIL") ? "Edible Oils & Fats" : "Natural Sweeteners & Jaggery"),
         unit: p.unit,
         hsnCode: p.hsnCode || undefined,
@@ -289,12 +319,15 @@ export async function GET(req: Request) {
       type: m.type,
       productSku: m.product.sku,
       productName: m.product.name,
+      itemType: m.product.itemType,
       quantity: m.quantity,
       unit: m.product.unit,
       unitCostPaise: m.costPricePaise,
       totalCostPaise: m.quantity * m.costPricePaise,
       supplierName: m.reason || undefined,
       invoiceRef: m.reference || undefined,
+      lotNumber: m.lotNumber || undefined,
+      packingBatchId: m.packingBatchId || undefined,
       status: m.status,
       notes: m.reason || undefined,
       createdAt: m.createdAt.toISOString(),
@@ -305,6 +338,9 @@ export async function GET(req: Request) {
       movements: formattedMovements,
       totalInventoryValuePaise,
       totalUnitsInStock,
+      bulkMaterialsValuePaise,
+      packagingMaterialsValuePaise,
+      finishedGoodsValuePaise,
     });
     return withPerfHeaders(res, perf, 200);
   } catch (error) {

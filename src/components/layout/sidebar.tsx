@@ -19,6 +19,7 @@ import {
   Receipt,
   ChevronRight,
   ShieldCheck,
+  PackageCheck,
 } from "lucide-react";
 import { VedroLogo } from "@/components/shared/vedro-logo";
 
@@ -39,6 +40,7 @@ const NAVIGATION_GROUPS: NavGroup[] = [
       { name: "Overview", href: "/", icon: LayoutDashboard },
       { name: "Sales & Orders", href: "/sales", icon: ShoppingCart },
       { name: "Products & Stock", href: "/products", icon: Boxes },
+      { name: "Production & Packing", href: "/packing", icon: PackageCheck, badge: "BOM" },
       { name: "Customers", href: "/customers", icon: UserCheck },
     ],
   },

@@ -56,6 +56,22 @@ enum MovementType {
   TRANSFER
   WASTAGE
   ADJUSTMENT
+  PACKING_CONSUMPTION
+  PACKING_OUTPUT
+  REVERSAL
+}
+
+enum InventoryItemType {
+  BULK_MATERIAL
+  PACKAGING_MATERIAL
+  FINISHED_GOOD
+}
+
+enum PackingBatchStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+  REVERSED
 }
 
 enum MovementStatus {
@@ -138,6 +154,8 @@ model Company {
   adPerformanceDaily AdPerformanceDaily[]
   orderAttributions  OrderAttribution[]
   customerFeedbacks  CustomerFeedback[]
+  boms               BillOfMaterials[]
+  packingBatches     PackingBatch[]
 
   @@index([name])
   @@index([gstin])
@@ -291,6 +309,7 @@ model Transaction {
   reversalOf    Transaction?      @relation("TransactionReversal", fields: [reversalOfId], references: [id])
   reversalEntry Transaction?      @relation("TransactionReversal")
   allocations   PaymentAllocation[]
+  packingBatches PackingBatch[]
 
   @@index([companyId, date])
   @@index([companyId, status])
@@ -456,6 +475,8 @@ model Product {
   sku               String
   name              String
   categoryId        String?
+  itemType          InventoryItemType   @default(FINISHED_GOOD)
+  density           Float?              // kg/L factor where applicable (e.g. 0.91 for mustard oil)
   unit              String              @default("PCS")
   hsnCode           String?
   taxCodeId         String?
@@ -473,10 +494,17 @@ model Product {
   taxCode           TaxCode?            @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
   orderLines        OrderLine[]
   inventoryMovements InventoryMovement[]
+  boms              BillOfMaterials[]   @relation("FinishedProductBOM")
+  bomComponents     BillOfMaterialsLine[] @relation("ComponentProductBOM")
+  packingInputs     PackingBatchInput[]
+  packingOutputs    PackingBatchOutput[]
+  packagingConsumptions PackingMaterialConsumption[]
 
   @@unique([companyId, sku])
   @@index([companyId, isActive])
+  @@index([companyId, itemType])
   @@index([companyId])
+  @@index([itemType])
   @@index([sku])
   @@index([name])
   @@index([categoryId])
@@ -662,8 +690,9 @@ model InventoryLocation {
   isActive  Boolean             @default(true)
   createdAt DateTime            @default(now())
 
-  company   Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  movements InventoryMovement[]
+  company        Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  movements      InventoryMovement[]
+  packingBatches PackingBatch[]
 
   @@unique([companyId, name])
   @@index([companyId])
@@ -673,26 +702,30 @@ model InventoryLocation {
 }
 
 model InventoryMovement {
-  id             String          @id @default(cuid())
-  companyId      String
-  productId      String
-  locationId     String
-  type           MovementType
-  status         MovementStatus  @default(PENDING)
-  quantity       Int
-  costPricePaise Int             @default(0)
-  reference      String?
-  reason         String?
-  orderId        String?
-  returnId       String?
-  approvedBy     String?
-  approvedAt     DateTime?
-  createdBy      String
-  createdAt      DateTime        @default(now())
+  id                 String          @id @default(cuid())
+  companyId          String
+  productId          String
+  locationId         String
+  type               MovementType
+  status             MovementStatus  @default(PENDING)
+  quantity           Int
+  costPricePaise     Int             @default(0)
+  reference          String?
+  reason             String?
+  orderId            String?
+  returnId           String?
+  packingBatchId     String?
+  lotNumber          String?
+  reversedMovementId String?
+  approvedBy         String?
+  approvedAt         DateTime?
+  createdBy          String
+  createdAt          DateTime        @default(now())
 
-  company        Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  product        Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
-  location       InventoryLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  company            Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product            Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  location           InventoryLocation @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  packingBatch       PackingBatch?     @relation(fields: [packingBatchId], references: [id], onDelete: SetNull)
 
   @@index([companyId, productId])
   @@index([companyId, productId, status])
@@ -701,6 +734,8 @@ model InventoryMovement {
   @@index([productId])
   @@index([locationId])
   @@index([orderId])
+  @@index([packingBatchId])
+  @@index([lotNumber])
   @@index([type])
   @@index([status])
   @@index([createdAt])
@@ -1022,4 +1057,155 @@ model CustomerFeedback {
 
   @@index([companyId, createdAt])
   @@map("customer_feedbacks")
+}
+
+model BillOfMaterials {
+  id                 String                @id @default(cuid())
+  companyId          String                @default("vedro-company-main")
+  finishedProductId  String
+  name               String
+  version            Int                   @default(1)
+  isActive           Boolean               @default(true)
+  notes              String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  company            Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  finishedProduct    Product               @relation("FinishedProductBOM", fields: [finishedProductId], references: [id], onDelete: Cascade)
+  lines              BillOfMaterialsLine[]
+
+  @@unique([companyId, finishedProductId, version])
+  @@index([companyId])
+  @@index([finishedProductId])
+  @@map("bills_of_materials")
+}
+
+model BillOfMaterialsLine {
+  id                  String            @id @default(cuid())
+  bomId               String
+  componentProductId  String
+  quantity            Float             // e.g. 1.0 (1L oil), 0.5 (500ml), 1.0 (1 bottle), 1.0 (1 cap), etc.
+  unit                String            // "L", "ML", "KG", "GM", "PCS"
+  scrapPercentage     Float             @default(0)
+  isBulkMaterial      Boolean           @default(false)
+  notes               String?
+  createdAt           DateTime          @default(now())
+
+  bom                 BillOfMaterials   @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  componentProduct    Product           @relation("ComponentProductBOM", fields: [componentProductId], references: [id], onDelete: Restrict)
+
+  @@index([bomId])
+  @@index([componentProductId])
+  @@map("bom_lines")
+}
+
+model PackingBatch {
+  id                     String                       @id @default(cuid())
+  companyId              String                       @default("vedro-company-main")
+  batchNumber            String                       // e.g. "PB-20261029-001"
+  status                 PackingBatchStatus           @default(DRAFT)
+  packingDate            DateTime
+  productFamily          String                       // e.g. "Mustard Oil", "A2 Ghee", "Organic Jaggery"
+  locationId             String
+  operatorName           String?
+  supplierBatchRef       String?
+  expiryDate             DateTime?
+  notes                  String?
+  bulkMaterialCostPaise  Int                          @default(0)
+  packagingCostPaise     Int                          @default(0)
+  laborCostPaise         Int                          @default(0)
+  otherCostPaise         Int                          @default(0)
+  totalBatchCostPaise    Int                          @default(0)
+  transactionId          String?                      // Linked ledger transaction if posted
+  reversalBatchId        String?                      // If this batch reversed another or was reversed
+  reversedAt             DateTime?
+  reversedBy             String?
+  reversalReason         String?
+  createdBy              String
+  postedBy               String?
+  postedAt               DateTime?
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+
+  company                Company                      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  location               InventoryLocation            @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  transaction            Transaction?                 @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  inputs                 PackingBatchInput[]
+  outputs                PackingBatchOutput[]
+  packagingConsumptions  PackingMaterialConsumption[]
+  movements              InventoryMovement[]
+
+  @@unique([companyId, batchNumber])
+  @@index([companyId, status])
+  @@index([companyId, packingDate])
+  @@index([batchNumber])
+  @@index([status])
+  @@index([locationId])
+  @@map("packing_batches")
+}
+
+model PackingBatchInput {
+  id                 String       @id @default(cuid())
+  batchId            String
+  bulkProductId      String
+  sourceLotNumber    String?
+  plannedQuantity    Float
+  actualQuantity     Float
+  unit               String       // "L", "KG", etc.
+  unitCostPaise      Int          // cost per base unit in paise
+  totalCostPaise     Int          // actualQuantity * unitCostPaise
+  notes              String?
+  createdAt          DateTime     @default(now())
+
+  batch              PackingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  bulkProduct        Product      @relation(fields: [bulkProductId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@index([bulkProductId])
+  @@map("packing_batch_inputs")
+}
+
+model PackingBatchOutput {
+  id                 String       @id @default(cuid())
+  batchId            String
+  finishedProductId  String
+  plannedQuantity    Int
+  acceptedQuantity   Int
+  rejectedQuantity   Int          @default(0)
+  unit               String       @default("PCS")
+  bulkQtyConsumed    Float        // Quantity of bulk material consumed for this line
+  unitCostPaise      Int          // Cost allocated per accepted unit
+  totalCostPaise     Int          // Total allocated cost
+  lotNumber          String?      // e.g. "LOT-20261029-OIL1L"
+  expiryDate         DateTime?
+  notes              String?
+  createdAt          DateTime     @default(now())
+
+  batch              PackingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  finishedProduct    Product      @relation(fields: [finishedProductId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@index([finishedProductId])
+  @@map("packing_batch_outputs")
+}
+
+model PackingMaterialConsumption {
+  id                 String       @id @default(cuid())
+  batchId            String
+  packagingProductId String
+  expectedQuantity   Int
+  actualQuantity     Int
+  wastedQuantity     Int          @default(0)
+  unit               String       @default("PCS")
+  unitCostPaise      Int          @default(0)
+  totalCostPaise     Int          @default(0)
+  notes              String?
+  createdAt          DateTime     @default(now())
+
+  batch              PackingBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  packagingProduct   Product      @relation(fields: [packagingProductId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@index([packagingProductId])
+  @@map("packing_material_consumptions")
 }

@@ -39,6 +39,7 @@ interface ProductRecord {
   availableStock: number;
   reorderLevel: number;
   status: "ACTIVE" | "INACTIVE";
+  itemType?: "BULK_MATERIAL" | "PACKAGING_MATERIAL" | "FINISHED_GOOD";
 }
 
 interface StockMovementRecord {
@@ -211,6 +212,7 @@ const INITIAL_VEDRO_PRODUCTS: ProductRecord[] = [
 export default function ProductsPage() {
   const [activeTab, setActiveTab] = useState<"catalog" | "movements" | "locations">("catalog");
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
+  const [itemTypeFilter, setItemTypeFilter] = useState<"ALL" | "FINISHED_GOOD" | "BULK_MATERIAL" | "PACKAGING_MATERIAL">("ALL");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isMovementModalOpen, setIsMovementModalOpen] = useState(false);
   const [selectedDrawerProduct, setSelectedDrawerProduct] = useState<ProductRecord | null>(null);
@@ -393,10 +395,24 @@ export default function ProductsPage() {
     0
   );
 
-  const filteredProducts =
-    categoryFilter === "ALL"
-      ? products
-      : products.filter((p) => p.category === categoryFilter);
+  const finishedGoodsValuePaise = products
+    .filter((p) => (p.itemType || "FINISHED_GOOD") === "FINISHED_GOOD")
+    .reduce((acc, p) => acc + p.availableStock * p.costPricePaise, 0);
+
+  const bulkMaterialsValuePaise = products
+    .filter((p) => p.itemType === "BULK_MATERIAL")
+    .reduce((acc, p) => acc + p.availableStock * p.costPricePaise, 0);
+
+  const packagingMaterialsValuePaise = products
+    .filter((p) => p.itemType === "PACKAGING_MATERIAL")
+    .reduce((acc, p) => acc + p.availableStock * p.costPricePaise, 0);
+
+  const filteredProducts = products.filter((p) => {
+    const matchesCategory = categoryFilter === "ALL" || p.category === categoryFilter;
+    const matchesItemType =
+      itemTypeFilter === "ALL" || (p.itemType || "FINISHED_GOOD") === itemTypeFilter;
+    return matchesCategory && matchesItemType;
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -758,11 +774,59 @@ export default function ProductsPage() {
       {/* Tab 1: Product Catalog */}
       {activeTab === "catalog" && (
         <div className="space-y-4">
+          {/* Inventory Classification Filter (Finished Goods vs Bulk vs Packaging) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FCFAF3] p-3 rounded-2xl border border-[#E8E2D5]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-[#493020] uppercase tracking-wider mr-1">Classification:</span>
+              {[
+                { id: "ALL", label: "All Items", count: products.length },
+                {
+                  id: "FINISHED_GOOD",
+                  label: "Finished Goods",
+                  count: products.filter((p) => (p.itemType || "FINISHED_GOOD") === "FINISHED_GOOD").length,
+                },
+                {
+                  id: "BULK_MATERIAL",
+                  label: "Bulk Raw Materials",
+                  count: products.filter((p) => p.itemType === "BULK_MATERIAL").length,
+                },
+                {
+                  id: "PACKAGING_MATERIAL",
+                  label: "Packaging Components",
+                  count: products.filter((p) => p.itemType === "PACKAGING_MATERIAL").length,
+                },
+              ].map((btn) => (
+                <button
+                  key={btn.id}
+                  onClick={() => setItemTypeFilter(btn.id as any)}
+                  className={`px-2.5 py-1 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                    itemTypeFilter === btn.id
+                      ? "bg-[#493020] text-white shadow-xs font-bold"
+                      : "bg-white text-[#77736A] hover:bg-[#F2EBD8] border border-[#E8E2D5]"
+                  }`}
+                >
+                  <span>{btn.label}</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${itemTypeFilter === btn.id ? "bg-white/20 text-white" : "bg-neutral-100 text-[#493020]"}`}>
+                    {btn.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <a
+              href="/packing"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#493020] hover:text-[#29271F] bg-[#F2EBD8] hover:bg-[#E8DFC7] px-3 py-1.5 rounded-xl border border-[#E8E2D5] transition-colors"
+            >
+              <Package className="w-3.5 h-3.5 text-[#A96B13]" />
+              <span>Production & Repacking Workflow →</span>
+            </a>
+          </div>
+
           {/* Category Filter Pills */}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-[#77736A] mr-1">Filter Line:</span>
             {[
-              { id: "ALL", label: `All Products (${products.length})` },
+              { id: "ALL", label: `All Categories (${products.length})` },
               {
                 id: "Dairy & Clarified Butter",
                 label: `Ghee (${products.filter((p) => p.category === "Dairy & Clarified Butter").length})`,
@@ -791,13 +855,28 @@ export default function ProductsPage() {
           </div>
 
           <div className="bg-white border border-[#E8E2D5] rounded-2xl shadow-xs overflow-hidden">
-            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex items-center justify-between text-xs font-bold text-[#77736A]">
+            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-[#77736A]">
               <span>Active SKUs ({filteredProducts.length})</span>
-              <div className="flex items-center gap-3">
-                <span>Total Catalog Inventory Valuation:</span>
-                <span className="text-[#493020] font-mono tabular-nums text-sm">
-                  <MoneyDisplay paise={totalInventoryValuePaise} />
-                </span>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                <div className="flex items-center gap-1">
+                  <span className="text-[#77736A] font-sans text-[11px]">Finished:</span>
+                  <span className="text-emerald-700 font-bold"><MoneyDisplay paise={finishedGoodsValuePaise} /></span>
+                </div>
+                <span className="text-[#E8E2D5]">|</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[#77736A] font-sans text-[11px]">Bulk:</span>
+                  <span className="text-amber-700 font-bold"><MoneyDisplay paise={bulkMaterialsValuePaise} /></span>
+                </div>
+                <span className="text-[#E8E2D5]">|</span>
+                <div className="flex items-center gap-1">
+                  <span className="text-[#77736A] font-sans text-[11px]">Packaging:</span>
+                  <span className="text-purple-700 font-bold"><MoneyDisplay paise={packagingMaterialsValuePaise} /></span>
+                </div>
+                <span className="text-[#E8E2D5]">|</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[#493020] font-sans text-[11px] font-bold">Total Valuation:</span>
+                  <span className="text-[#493020] font-bold text-sm"><MoneyDisplay paise={totalInventoryValuePaise} /></span>
+                </div>
               </div>
             </div>
 
@@ -807,9 +886,26 @@ export default function ProductsPage() {
                 <div key={p.id} className="p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <span className="font-mono text-xs font-bold text-[#493020] bg-[#FCFAF3] px-2 py-0.5 rounded border border-[#E8E2D5]">
-                        {p.sku}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-xs font-bold text-[#493020] bg-[#FCFAF3] px-2 py-0.5 rounded border border-[#E8E2D5]">
+                          {p.sku}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border ${
+                            p.itemType === "BULK_MATERIAL"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : p.itemType === "PACKAGING_MATERIAL"
+                              ? "bg-purple-50 text-purple-800 border-purple-200"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          }`}
+                        >
+                          {p.itemType === "BULK_MATERIAL"
+                            ? "Bulk"
+                            : p.itemType === "PACKAGING_MATERIAL"
+                            ? "Packaging"
+                            : "Finished"}
+                        </span>
+                      </div>
                       <h4 className="font-bold text-sm text-[#29271F] mt-1.5">{p.name}</h4>
                       <span className="text-[10px] text-[#77736A]">{p.category} • Pack: {p.unit}</span>
                     </div>
@@ -882,6 +978,7 @@ export default function ProductsPage() {
                   <tr>
                     <th className="px-5 py-3">SKU Code</th>
                     <th className="px-5 py-3">Product Title & Pack Size</th>
+                    <th className="px-5 py-3">Type</th>
                     <th className="px-5 py-3">Category</th>
                     <th className="px-5 py-3">HSN Code</th>
                     <th className="px-5 py-3">GST Slab</th>
@@ -900,6 +997,23 @@ export default function ProductsPage() {
                       <td className="px-5 py-3.5 font-bold">
                         <div>{p.name}</div>
                         <div className="text-[10px] text-[#77736A] font-normal">Pack: {p.unit}</div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
+                            p.itemType === "BULK_MATERIAL"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : p.itemType === "PACKAGING_MATERIAL"
+                              ? "bg-purple-50 text-purple-800 border-purple-200"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          }`}
+                        >
+                          {p.itemType === "BULK_MATERIAL"
+                            ? "Bulk Raw"
+                            : p.itemType === "PACKAGING_MATERIAL"
+                            ? "Packaging"
+                            : "Finished"}
+                        </span>
                       </td>
                       <td className="px-5 py-3.5">
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F2EBD8] text-[#493020] border border-[#E8E2D5]">

@@ -21,6 +21,7 @@ import {
   UploadCloud,
   ArrowRight,
   ShieldCheck,
+  PackageCheck,
 } from "lucide-react";
 import { VedroLogo } from "@/components/shared/vedro-logo";
 
@@ -38,6 +39,7 @@ export function MobileBottomNav({ onOpenMobileMenu }: MobileBottomNavProps) {
   const isFinanceActive = pathname.startsWith("/finance");
 
   const moreNavItems = [
+    { name: "Production & Packing", href: "/packing", icon: PackageCheck, badge: "BOM" },
     { name: "Partner Capital", href: "/partners", icon: Users2, badge: "3 Partners" },
     { name: "Customer Directory", href: "/customers", icon: UserCheck },
     { name: "Equipment & Assets", href: "/equipment", icon: Wrench },
