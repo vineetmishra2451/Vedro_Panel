@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -16,10 +16,27 @@ import {
   LogOut,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
+import { invalidateCache } from "@/lib/cache";
+import { SigningInOverlay, clearSigningIn } from "@/components/shared/loading-states";
 
 export function Header() {
   const pathname = usePathname();
   const { data: session } = useSession();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      clearSigningIn();
+      invalidateCache();
+      await signOut({ redirect: false });
+    } catch (err) {
+      console.error("Sign out error:", err);
+    } finally {
+      window.location.replace(`${window.location.origin}/login`);
+    }
+  };
 
   const user = session?.user;
   const displayName = user?.name || user?.email?.split("@")[0] || "User";
@@ -46,6 +63,7 @@ export function Header() {
     if (pathname === "/") return { title: "Executive Overview", category: "Operations" };
     if (pathname.startsWith("/sales")) return { title: "Sales & Orders", category: "Core Operations" };
     if (pathname.startsWith("/products")) return { title: "Products & Stock", category: "Core Operations" };
+    if (pathname.startsWith("/packing")) return { title: "Production & Packing", category: "Core Operations" };
     if (pathname.startsWith("/customers")) return { title: "Customer Management", category: "Core Operations" };
     if (pathname.startsWith("/finance")) return { title: "Finance & Accounting", category: "General Ledger" };
     if (pathname.startsWith("/partners")) return { title: "Partner Capital Ledger", category: "Founders" };
@@ -53,6 +71,7 @@ export function Header() {
     if (pathname.startsWith("/marketing")) return { title: "Marketing & Ad Spend", category: "Growth" };
     if (pathname.startsWith("/forecasts")) return { title: "Forecasts & Projections", category: "Planning" };
     if (pathname.startsWith("/reports")) return { title: "Reports & GST", category: "Compliance" };
+    if (pathname.startsWith("/audit")) return { title: "Activity & Audit Log", category: "Compliance" };
     if (pathname.startsWith("/imports")) return { title: "Data Imports & Staging", category: "Data Ingestion" };
     if (pathname.startsWith("/settings")) return { title: "Settings & Audit", category: "Administration" };
     return { title: "Dashboard", category: "Vedro OS" };
@@ -61,7 +80,14 @@ export function Header() {
   const { title, category } = getPageInfo();
 
   return (
-    <header className="h-14 sm:h-16 bg-white border-b border-[#E8E2D5] px-3.5 sm:px-6 flex items-center justify-between shrink-0 shadow-xs z-20">
+    <>
+      {loggingOut && (
+        <SigningInOverlay
+          title="Signing you out..."
+          subtitle="Clearing your session and returning to sign in"
+        />
+      )}
+      <header className="h-14 sm:h-16 bg-white border-b border-[#E8E2D5] px-3.5 sm:px-6 flex items-center justify-between shrink-0 shadow-xs z-20">
       {/* Left: Mobile Logo & Breadcrumbs & Page Title */}
       <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
         {/* Mobile-only brand badge */}
@@ -136,14 +162,17 @@ export function Header() {
 
         {/* Logout Button */}
         <button
-          onClick={() => signOut({ callbackUrl: "/login" })}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#77736A] hover:text-[#B83C32] hover:bg-[#FBECEB] rounded-xl transition-colors ml-0.5"
+          type="button"
+          disabled={loggingOut}
+          onClick={handleLogout}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-[#77736A] hover:text-[#B83C32] hover:bg-[#FBECEB] disabled:opacity-50 rounded-xl transition-colors ml-0.5"
           title="Sign out"
         >
           <LogOut className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Logout</span>
+          <span className="hidden sm:inline">{loggingOut ? "Signing out..." : "Logout"}</span>
         </button>
       </div>
     </header>
+    </>
   );
 }

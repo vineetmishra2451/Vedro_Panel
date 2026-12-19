@@ -167,5 +167,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         path: "/api/auth/callback/credentials",
       });
     },
+    async signOut(message) {
+      const token = "token" in message ? message.token : null;
+      await recordAuditLog({
+        userId: (token?.id as string) || null,
+        userName: (token?.name as string) || (token?.email as string) || "User",
+        userEmail: (token?.email as string) || null,
+        userRole: (token?.role as string) || null,
+        module: "AUTH",
+        action: "SIGN_OUT",
+        entity: "Session",
+        entityId: (token?.id as string) || (token?.email as string) || "session",
+        summary: `${(token?.name as string) || (token?.email as string) || "User"} signed out of Vedro CRM Panel`,
+        method: "POST",
+        path: "/api/auth/signout",
+      });
+    },
   },
 });
