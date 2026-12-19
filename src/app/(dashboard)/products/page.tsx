@@ -211,9 +211,9 @@ const INITIAL_VEDRO_PRODUCTS: ProductRecord[] = [
 ];
 
 export default function ProductsPage() {
-  const [activeTab, setActiveTab] = useState<"catalog" | "movements" | "locations">("catalog");
+  const [activeTab, setActiveTab] = useState<"raw" | "packaged" | "movements" | "locations">("packaged");
   const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
-  const [itemTypeFilter, setItemTypeFilter] = useState<"ALL" | "FINISHED_GOOD" | "BULK_MATERIAL" | "PACKAGING_MATERIAL">("ALL");
+  const [packagingSubFilter, setPackagingSubFilter] = useState<"ALL" | "JARS_BOTTLES" | "LABELS" | "CAPS_SEALS" | "POUCHES_TINS">("ALL");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isMovementModalOpen, setIsMovementModalOpen] = useState(false);
   const [selectedDrawerProduct, setSelectedDrawerProduct] = useState<ProductRecord | null>(null);
@@ -273,6 +273,7 @@ export default function ProductsPage() {
   const [formData, setFormData] = useState({
     sku: "",
     name: "",
+    itemType: "FINISHED_GOOD" as "FINISHED_GOOD" | "BULK_MATERIAL" | "PACKAGING_MATERIAL",
     category: "Dairy & Clarified Butter",
     unit: "JAR",
     hsnCode: "04059020",
@@ -434,11 +435,22 @@ export default function ProductsPage() {
     .filter((p) => p.itemType === "PACKAGING_MATERIAL")
     .reduce((acc, p) => acc + p.availableStock * p.costPricePaise, 0);
 
-  const filteredProducts = products.filter((p) => {
-    const matchesCategory = categoryFilter === "ALL" || p.category === categoryFilter;
-    const matchesItemType =
-      itemTypeFilter === "ALL" || (p.itemType || "FINISHED_GOOD") === itemTypeFilter;
-    return matchesCategory && matchesItemType;
+  const rawMaterials = products.filter((p) => p.itemType === "BULK_MATERIAL");
+  const finishedProducts = products.filter((p) => (p.itemType || "FINISHED_GOOD") === "FINISHED_GOOD");
+  const packagingSupplies = products.filter((p) => p.itemType === "PACKAGING_MATERIAL");
+
+  const filteredFinishedProducts = finishedProducts.filter(
+    (p) => categoryFilter === "ALL" || p.category === categoryFilter
+  );
+
+  const filteredPackagingSupplies = packagingSupplies.filter((p) => {
+    if (packagingSubFilter === "ALL") return true;
+    const text = `${p.sku} ${p.name}`.toLowerCase();
+    if (packagingSubFilter === "JARS_BOTTLES") return text.includes("jar") || text.includes("bottle");
+    if (packagingSubFilter === "LABELS") return text.includes("label");
+    if (packagingSubFilter === "CAPS_SEALS") return text.includes("cap") || text.includes("seal");
+    if (packagingSubFilter === "POUCHES_TINS") return text.includes("pouch") || text.includes("tin") || text.includes("can");
+    return true;
   });
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -446,7 +458,7 @@ export default function ProductsPage() {
     setFormError("");
 
     const cost = parseFloat(formData.costRupees);
-    const selling = parseFloat(formData.sellingRupees);
+    const selling = formData.itemType === "FINISHED_GOOD" ? parseFloat(formData.sellingRupees) : parseFloat(formData.sellingRupees || "0");
     const reorder = parseInt(formData.reorderLevel) || 30;
     const initialQty = parseInt(formData.initialStock) || 0;
     const gst = parseFloat(formData.gstRate) || 5;
@@ -457,7 +469,7 @@ export default function ProductsPage() {
     }
 
     if (!formData.name.trim()) {
-      setFormError("Please enter the product name.");
+      setFormError("Please enter the item name.");
       return;
     }
 
@@ -466,7 +478,7 @@ export default function ProductsPage() {
       return;
     }
 
-    if (isNaN(selling) || selling <= 0) {
+    if (formData.itemType === "FINISHED_GOOD" && (isNaN(selling) || selling <= 0)) {
       setFormError("Please enter a valid selling price greater than ₹0.");
       return;
     }
@@ -481,12 +493,13 @@ export default function ProductsPage() {
       id: `prod-${Date.now()}`,
       sku: formData.sku.trim().toUpperCase(),
       name: formData.name.trim(),
+      itemType: formData.itemType,
       category: formData.category,
       unit: formData.unit,
       hsnCode: formData.hsnCode.trim() || undefined,
       gstRate: gst,
       costPricePaise: rupeesToPaise(cost),
-      sellingPricePaise: rupeesToPaise(selling),
+      sellingPricePaise: rupeesToPaise(isNaN(selling) ? 0 : selling),
       availableStock: Math.max(0, initialQty),
       reorderLevel: reorder,
       status: "ACTIVE",
@@ -532,12 +545,13 @@ export default function ProductsPage() {
       body: JSON.stringify({
         sku: newProduct.sku,
         name: newProduct.name,
+        itemType: newProduct.itemType,
         category: newProduct.category,
         unit: newProduct.unit,
         hsnCode: newProduct.hsnCode,
         gstRate: newProduct.gstRate,
         costRupees: cost,
-        sellingRupees: selling,
+        sellingRupees: isNaN(selling) ? 0 : selling,
         reorderLevel: reorder,
         initialStock: Math.max(0, initialQty),
         notes: formData.notes,
@@ -547,6 +561,7 @@ export default function ProductsPage() {
     setFormData({
       sku: "",
       name: "",
+      itemType: "FINISHED_GOOD",
       category: "Dairy & Clarified Butter",
       unit: "JAR",
       hsnCode: "04059020",
@@ -741,87 +756,107 @@ export default function ProductsPage() {
         </div>
       )}
 
-      {/* 2. Official FMCG Product Category & GST Tax Classification Guide */}
-      <div className="bg-[#FCFAF3] border border-[#E8E2D5] rounded-2xl p-4 text-xs shadow-xs">
-        <div className="flex items-center gap-2 font-bold text-[#493020] text-xs uppercase tracking-wider mb-2">
-          <Info className="w-4 h-4 text-[#E4BF22]" />
-          <span>Official Product Classification & GST Tax Mapping</span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px]">
-          {/* Card 1: Ghee */}
-          <div className="bg-white p-3 rounded-xl border border-[#E8E2D5]">
-            <div className="flex items-center justify-between">
-              <strong className="text-[#493020] font-bold">1. Pure Desi Cow Ghee</strong>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-[#FCF4E8] text-[#A96B13] border border-[#F3DBB6]">
-                GST 12%
-              </span>
-            </div>
-            <div className="text-[#77736A] mt-1 space-y-0.5">
-              <div><strong>Category:</strong> Dairy & Clarified Butter</div>
-              <div><strong>HSN Code:</strong> <span className="font-mono text-[#493020]">04059020</span></div>
-              <div><strong>Pack Sizes:</strong> 250ml, 500ml, 1 Litre</div>
-            </div>
+      {/* 2. Section Overview Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab("raw")}
+          className={`text-left p-4 rounded-2xl border transition-all ${
+            activeTab === "raw"
+              ? "bg-[#493020] text-white border-[#493020] shadow-sm"
+              : "bg-white text-[#29271F] border-[#E8E2D5] hover:border-[#E4BF22]"
+          }`}
+        >
+          <div className={`text-[10px] font-bold uppercase tracking-wider ${activeTab === "raw" ? "text-[#E4BF22]" : "text-[#77736A]"}`}>
+            Raw Materials (Bulk)
           </div>
-
-          {/* Card 2: Mustard Oil */}
-          <div className="bg-white p-3 rounded-xl border border-[#E8E2D5]">
-            <div className="flex items-center justify-between">
-              <strong className="text-[#493020] font-bold">2. Mustard Oil (Kachi Ghani)</strong>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-[#EAF4EE] text-[#28764A] border border-[#BCDDCB]">
-                GST 5%
-              </span>
-            </div>
-            <div className="text-[#77736A] mt-1 space-y-0.5">
-              <div><strong>Category:</strong> Edible Oils & Fats</div>
-              <div><strong>HSN Code:</strong> <span className="font-mono text-[#493020]">15149100</span></div>
-              <div><strong>Pack Sizes:</strong> 300ml, 500ml, 1L, 2L, 5L</div>
-            </div>
+          <div className="flex items-baseline justify-between mt-1.5">
+            <span className="text-lg font-bold font-mono">
+              <MoneyDisplay paise={bulkMaterialsValuePaise} />
+            </span>
+            <span className={`text-xs font-semibold ${activeTab === "raw" ? "text-[#F2EBD8]" : "text-[#77736A]"}`}>
+              {rawMaterials.length} items
+            </span>
           </div>
+        </button>
 
-          {/* Card 3: Jaggery */}
-          <div className="bg-white p-3 rounded-xl border border-[#E8E2D5]">
-            <div className="flex items-center justify-between">
-              <strong className="text-[#493020] font-bold">3. Organic Jaggery (Gur)</strong>
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-[#EAF4EE] text-[#28764A] border border-[#BCDDCB]">
-                GST 5%
-              </span>
-            </div>
-            <div className="text-[#77736A] mt-1 space-y-0.5">
-              <div><strong>Category:</strong> Natural Sweeteners & Jaggery</div>
-              <div><strong>HSN Code:</strong> <span className="font-mono text-[#493020]">17011490</span></div>
-              <div><strong>Pack Sizes:</strong> 500gm, 1 Kg</div>
-            </div>
+        <button
+          type="button"
+          onClick={() => setActiveTab("packaged")}
+          className={`text-left p-4 rounded-2xl border transition-all ${
+            activeTab === "packaged"
+              ? "bg-[#493020] text-white border-[#493020] shadow-sm"
+              : "bg-white text-[#29271F] border-[#E8E2D5] hover:border-[#E4BF22]"
+          }`}
+        >
+          <div className={`text-[10px] font-bold uppercase tracking-wider ${activeTab === "packaged" ? "text-[#E4BF22]" : "text-[#77736A]"}`}>
+            Final Packaged Products &amp; Supplies
+          </div>
+          <div className="flex items-baseline justify-between mt-1.5">
+            <span className="text-lg font-bold font-mono">
+              <MoneyDisplay paise={finishedGoodsValuePaise + packagingMaterialsValuePaise} />
+            </span>
+            <span className={`text-xs font-semibold ${activeTab === "packaged" ? "text-[#F2EBD8]" : "text-[#77736A]"}`}>
+              {finishedProducts.length} SKUs + {packagingSupplies.length} supplies
+            </span>
+          </div>
+        </button>
+
+        <div className="p-4 rounded-2xl border border-[#E8E2D5] bg-white flex flex-col justify-between">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#77736A]">
+            Total Inventory Value
+          </div>
+          <div className="flex items-baseline justify-between mt-1.5">
+            <span className="text-lg font-bold font-mono text-[#493020]">
+              <MoneyDisplay paise={totalInventoryValuePaise} />
+            </span>
+            <a
+              href="/packing"
+              className="text-[11px] font-bold text-[#A96B13] hover:underline"
+            >
+              Pack Stock →
+            </a>
           </div>
         </div>
       </div>
 
       {/* 3. Main Navigation Tabs */}
-      <div className="flex border-b border-[#E8E2D5] gap-6 text-xs">
+      <div className="flex border-b border-[#E8E2D5] gap-6 text-xs overflow-x-auto">
         <button
-          onClick={() => setActiveTab("catalog")}
-          className={`pb-2.5 font-bold transition-colors border-b-2 ${
-            activeTab === "catalog"
-              ? "border-[#E4BF22] text-[#493020] font-bold"
+          onClick={() => setActiveTab("raw")}
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
+            activeTab === "raw"
+              ? "border-[#E4BF22] text-[#493020]"
               : "border-transparent text-[#77736A] hover:text-[#29271F]"
           }`}
         >
-          Product Catalog ({products.length} SKUs)
+          Raw Materials ({rawMaterials.length})
+        </button>
+        <button
+          onClick={() => setActiveTab("packaged")}
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
+            activeTab === "packaged"
+              ? "border-[#E4BF22] text-[#493020]"
+              : "border-transparent text-[#77736A] hover:text-[#29271F]"
+          }`}
+        >
+          Final Packaged Products &amp; Packaging ({finishedProducts.length + packagingSupplies.length})
         </button>
         <button
           onClick={() => setActiveTab("movements")}
-          className={`pb-2.5 font-bold transition-colors border-b-2 ${
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
             activeTab === "movements"
-              ? "border-[#E4BF22] text-[#493020] font-bold"
+              ? "border-[#E4BF22] text-[#493020]"
               : "border-transparent text-[#77736A] hover:text-[#29271F]"
           }`}
         >
-          Stock Movements & Inward ({movements.length})
+          Stock Movements ({movements.length})
         </button>
         <button
           onClick={() => setActiveTab("locations")}
-          className={`pb-2.5 font-bold transition-colors border-b-2 ${
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
             activeTab === "locations"
-              ? "border-[#E4BF22] text-[#493020] font-bold"
+              ? "border-[#E4BF22] text-[#493020]"
               : "border-transparent text-[#77736A] hover:text-[#29271F]"
           }`}
         >
@@ -829,261 +864,206 @@ export default function ProductsPage() {
         </button>
       </div>
 
-      {/* Tab 1: Product Catalog */}
-      {activeTab === "catalog" && (
+      {/* Tab 1: Raw Materials Section */}
+      {activeTab === "raw" && (
         <div className="space-y-4">
-          {/* Inventory Classification Filter (Finished Goods vs Bulk vs Packaging) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FCFAF3] p-3 rounded-2xl border border-[#E8E2D5]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold text-[#493020] uppercase tracking-wider mr-1">Classification:</span>
-              {[
-                { id: "ALL", label: "All Items", count: products.length },
-                {
-                  id: "FINISHED_GOOD",
-                  label: "Finished Goods",
-                  count: products.filter((p) => (p.itemType || "FINISHED_GOOD") === "FINISHED_GOOD").length,
-                },
-                {
-                  id: "BULK_MATERIAL",
-                  label: "Bulk Raw Materials",
-                  count: products.filter((p) => p.itemType === "BULK_MATERIAL").length,
-                },
-                {
-                  id: "PACKAGING_MATERIAL",
-                  label: "Packaging Components",
-                  count: products.filter((p) => p.itemType === "PACKAGING_MATERIAL").length,
-                },
-              ].map((btn) => (
-                <button
-                  key={btn.id}
-                  onClick={() => setItemTypeFilter(btn.id as any)}
-                  className={`px-2.5 py-1 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
-                    itemTypeFilter === btn.id
-                      ? "bg-[#493020] text-white shadow-xs font-bold"
-                      : "bg-white text-[#77736A] hover:bg-[#F2EBD8] border border-[#E8E2D5]"
-                  }`}
-                >
-                  <span>{btn.label}</span>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold ${itemTypeFilter === btn.id ? "bg-white/20 text-white" : "bg-neutral-100 text-[#493020]"}`}>
-                    {btn.count}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <a
-              href="/packing"
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#493020] hover:text-[#29271F] bg-[#F2EBD8] hover:bg-[#E8DFC7] px-3 py-1.5 rounded-xl border border-[#E8E2D5] transition-colors"
-            >
-              <Package className="w-3.5 h-3.5 text-[#A96B13]" />
-              <span>Production & Repacking Workflow →</span>
-            </a>
-          </div>
-
-          {/* Category Filter Pills */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-[#77736A] mr-1">Filter Line:</span>
-            {[
-              { id: "ALL", label: `All Categories (${products.length})` },
-              {
-                id: "Dairy & Clarified Butter",
-                label: `Ghee (${products.filter((p) => p.category === "Dairy & Clarified Butter").length})`,
-              },
-              {
-                id: "Edible Oils & Fats",
-                label: `Mustard Oil (${products.filter((p) => p.category === "Edible Oils & Fats").length})`,
-              },
-              {
-                id: "Natural Sweeteners & Jaggery",
-                label: `Jaggery (${products.filter((p) => p.category === "Natural Sweeteners & Jaggery").length})`,
-              },
-            ].map((btn) => (
-              <button
-                key={btn.id}
-                onClick={() => setCategoryFilter(btn.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                  categoryFilter === btn.id
-                    ? "bg-[#493020] text-white shadow-xs font-bold"
-                    : "bg-white text-[#77736A] hover:bg-[#F2EBD8] border border-[#E8E2D5]"
-                }`}
-              >
-                {btn.label}
-              </button>
-            ))}
-          </div>
-
           <div className="bg-white border border-[#E8E2D5] rounded-2xl shadow-xs overflow-hidden">
-            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-[#77736A]">
-              <span>Active SKUs ({filteredProducts.length})</span>
-              <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
-                <div className="flex items-center gap-1">
-                  <span className="text-[#77736A] font-sans text-[11px]">Finished:</span>
-                  <span className="text-emerald-700 font-bold"><MoneyDisplay paise={finishedGoodsValuePaise} /></span>
-                </div>
-                <span className="text-[#E8E2D5]">|</span>
-                <div className="flex items-center gap-1">
-                  <span className="text-[#77736A] font-sans text-[11px]">Bulk:</span>
-                  <span className="text-amber-700 font-bold"><MoneyDisplay paise={bulkMaterialsValuePaise} /></span>
-                </div>
-                <span className="text-[#E8E2D5]">|</span>
-                <div className="flex items-center gap-1">
-                  <span className="text-[#77736A] font-sans text-[11px]">Packaging:</span>
-                  <span className="text-purple-700 font-bold"><MoneyDisplay paise={packagingMaterialsValuePaise} /></span>
-                </div>
-                <span className="text-[#E8E2D5]">|</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[#493020] font-sans text-[11px] font-bold">Total Valuation:</span>
-                  <span className="text-[#493020] font-bold text-sm"><MoneyDisplay paise={totalInventoryValuePaise} /></span>
-                </div>
+            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#493020]">
+                  Raw Materials Inventory ({rawMaterials.length})
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  Bulk mustard oil, A2 cow ghee, organic jaggery, and unprocessed ingredients
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormData((prev) => ({
+                      ...prev,
+                      itemType: "BULK_MATERIAL",
+                      category: "Raw Materials / Seeds",
+                      unit: "LTR",
+                      gstRate: "5",
+                      sellingRupees: "0",
+                    }));
+                    setIsModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#E4BF22] hover:bg-[#cfac18] text-[#493020]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Raw Material</span>
+                </button>
               </div>
             </div>
 
-            {/* Mobile SKU Card View (< md) */}
-            <div className="md:hidden divide-y divide-[#E8E2D5]">
-              {filteredProducts.map((p) => (
-                <div key={p.id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono text-xs font-bold text-[#493020] bg-[#FCFAF3] px-2 py-0.5 rounded border border-[#E8E2D5]">
-                          {p.sku}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border ${
-                            p.itemType === "BULK_MATERIAL"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : p.itemType === "PACKAGING_MATERIAL"
-                              ? "bg-purple-50 text-purple-800 border-purple-200"
-                              : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          }`}
-                        >
-                          {p.itemType === "BULK_MATERIAL"
-                            ? "Bulk"
-                            : p.itemType === "PACKAGING_MATERIAL"
-                            ? "Packaging"
-                            : "Finished"}
-                        </span>
-                      </div>
-                      <h4 className="font-bold text-sm text-[#29271F] mt-1.5">{p.name}</h4>
-                      <span className="text-[10px] text-[#77736A]">{p.category} • Pack: {p.unit}</span>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono shrink-0 ${
-                        p.gstRate === 12
-                          ? "bg-[#FCF4E8] text-[#A96B13]"
-                          : "bg-[#EAF4EE] text-[#28764A]"
-                      }`}
-                    >
-                      {p.gstRate}% GST
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 bg-[#FCFAF3] p-2.5 rounded-xl text-center border border-[#E8E2D5]/70">
-                    <div>
-                      <div className="text-[10px] text-[#77736A] font-medium">Cost Price</div>
-                      <div className="font-mono text-xs font-semibold text-[#77736A]">
-                        {formatINR(p.costPricePaise, false)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-[#77736A] font-medium">Selling Price</div>
-                      <div className="font-mono text-xs font-bold text-[#493020]">
-                        {formatINR(p.sellingPricePaise, false)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-[#77736A] font-medium">On-Hand Stock</div>
-                      <div
-                        className={`font-mono text-xs font-bold ${
-                          p.availableStock <= p.reorderLevel
-                            ? "text-[#B83C32]"
-                            : "text-[#28764A]"
-                        }`}
-                      >
-                        {p.availableStock} {p.unit}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[10px] font-mono text-[#77736A]">
-                      HSN: {p.hsnCode || "—"}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleOpenEditModal(p)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#493020] bg-[#F2EBD8] hover:bg-[#E8DFC7] border border-[#E8E2D5] transition-colors"
-                      >
-                        <Pencil className="w-3 h-3 text-[#493020]" />
-                        <span>Edit SKU</span>
-                      </button>
-                      <button
-                        onClick={() => setSelectedDrawerProduct(p)}
-                        className="px-3 py-1.5 rounded-xl text-xs font-bold text-[#77736A] hover:text-[#493020] bg-[#FCFAF3] border border-[#E8E2D5]"
-                      >
-                        Details
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop Table (>= md) */}
-            <div className="hidden md:block overflow-x-auto">
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-[#FCFAF3] border-b border-[#E8E2D5] text-[10px] font-bold text-[#77736A] uppercase tracking-wider">
+                <thead className="bg-[#FCFAF3]/60 border-b border-[#E8E2D5] text-[10px] font-bold text-[#77736A] uppercase tracking-wider">
                   <tr>
-                    <th className="px-5 py-3">SKU Code</th>
-                    <th className="px-5 py-3">Product Title & Pack Size</th>
-                    <th className="px-5 py-3">Type</th>
-                    <th className="px-5 py-3">Category</th>
-                    <th className="px-5 py-3">HSN Code</th>
-                    <th className="px-5 py-3">GST Slab</th>
-                    <th className="px-5 py-3 text-right">Cost Price (₹)</th>
-                    <th className="px-5 py-3 text-right">Selling Price (₹)</th>
+                    <th className="px-5 py-3">SKU</th>
+                    <th className="px-5 py-3">Raw Material</th>
+                    <th className="px-5 py-3">Unit</th>
+                    <th className="px-5 py-3 text-right">Purchase Cost / Unit</th>
                     <th className="px-5 py-3 text-right">On-Hand Stock</th>
-                    <th className="px-5 py-3 text-center">Action</th>
+                    <th className="px-5 py-3 text-right">Stock Value</th>
+                    <th className="px-5 py-3 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8E2D5] text-[#29271F]">
-                  {filteredProducts.map((p) => (
+                  {rawMaterials.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-5 py-8 text-center text-[#77736A]">
+                        No raw materials recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    rawMaterials.map((p) => (
+                      <tr key={p.id} className="hover:bg-[#FCFAF3]/80 transition-colors">
+                        <td className="px-5 py-3.5 font-mono font-bold text-[#493020]">
+                          {p.sku}
+                        </td>
+                        <td className="px-5 py-3.5 font-bold">
+                          <div>{p.name}</div>
+                          <div className="text-[10px] text-[#77736A] font-normal">
+                            Reorder alert at {p.reorderLevel} {p.unit}
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5 font-mono font-semibold text-[#77736A]">
+                          {p.unit}
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-mono tabular-nums text-[#77736A]">
+                          <MoneyDisplay paise={p.costPricePaise} />
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-mono font-bold tabular-nums">
+                          <span
+                            className={
+                              p.availableStock <= p.reorderLevel
+                                ? "text-[#B83C32]"
+                                : "text-[#28764A]"
+                            }
+                          >
+                            {p.availableStock} {p.unit}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-mono font-bold text-[#493020] tabular-nums">
+                          <MoneyDisplay paise={p.availableStock * p.costPricePaise} />
+                        </td>
+                        <td className="px-5 py-3.5 text-center">
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovementForm((prev) => ({
+                                  ...prev,
+                                  type: "PURCHASE",
+                                  productSku: p.sku,
+                                  unitCostRupees: (p.costPricePaise / 100).toString(),
+                                }));
+                                setIsMovementModalOpen(true);
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#28764A] bg-[#EAF4EE] hover:bg-[#d8ecdf] border border-[#BCDDCB]"
+                            >
+                              + Stock In
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(p)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#493020] bg-[#F2EBD8] hover:bg-[#E8DFC7] border border-[#E8E2D5]"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2: Final Packaged Products & Packaging Supplies (Labels, Jars, Bottles, Caps, Seals) */}
+      {activeTab === "packaged" && (
+        <div className="space-y-6">
+          {/* Subsection A: Final Packaged Retail Products */}
+          <div className="bg-white border border-[#E8E2D5] rounded-2xl shadow-xs overflow-hidden">
+            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#493020]">
+                  1. Final Packaged Products ({filteredFinishedProducts.length} SKUs)
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  Ready-to-sell packaged ghee jars, mustard oil bottles/cans/tins, and jaggery pouches
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: "ALL", label: `All (${finishedProducts.length})` },
+                  {
+                    id: "Dairy & Clarified Butter",
+                    label: `Ghee (${finishedProducts.filter((p) => p.category === "Dairy & Clarified Butter").length})`,
+                  },
+                  {
+                    id: "Edible Oils & Fats",
+                    label: `Mustard Oil (${finishedProducts.filter((p) => p.category === "Edible Oils & Fats").length})`,
+                  },
+                  {
+                    id: "Natural Sweeteners & Jaggery",
+                    label: `Jaggery (${finishedProducts.filter((p) => p.category === "Natural Sweeteners & Jaggery").length})`,
+                  },
+                ].map((btn) => (
+                  <button
+                    key={btn.id}
+                    onClick={() => setCategoryFilter(btn.id)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                      categoryFilter === btn.id
+                        ? "bg-[#493020] text-white font-bold"
+                        : "bg-white text-[#77736A] hover:bg-[#F2EBD8] border border-[#E8E2D5]"
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FCFAF3]/60 border-b border-[#E8E2D5] text-[10px] font-bold text-[#77736A] uppercase tracking-wider">
+                  <tr>
+                    <th className="px-5 py-3">SKU Code</th>
+                    <th className="px-5 py-3">Product &amp; Pack</th>
+                    <th className="px-5 py-3">HSN / GST</th>
+                    <th className="px-5 py-3 text-right">Cost Price (₹)</th>
+                    <th className="px-5 py-3 text-right">Selling Price (₹)</th>
+                    <th className="px-5 py-3 text-right">On-Hand Stock</th>
+                    <th className="px-5 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8E2D5] text-[#29271F]">
+                  {filteredFinishedProducts.map((p) => (
                     <tr key={p.id} className="hover:bg-[#FCFAF3]/80 transition-colors">
                       <td className="px-5 py-3.5 font-mono font-bold text-[#493020]">
                         {p.sku}
                       </td>
                       <td className="px-5 py-3.5 font-bold">
                         <div>{p.name}</div>
-                        <div className="text-[10px] text-[#77736A] font-normal">Pack: {p.unit}</div>
+                        <div className="text-[10px] text-[#77736A] font-normal">
+                          {p.category} • Pack: {p.unit}
+                        </div>
                       </td>
                       <td className="px-5 py-3.5">
+                        <div className="font-mono text-[11px] text-[#493020] font-semibold">
+                          {p.hsnCode || "—"}
+                        </div>
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
-                            p.itemType === "BULK_MATERIAL"
-                              ? "bg-amber-50 text-amber-800 border-amber-200"
-                              : p.itemType === "PACKAGING_MATERIAL"
-                              ? "bg-purple-50 text-purple-800 border-purple-200"
-                              : "bg-emerald-50 text-emerald-800 border-emerald-200"
-                          }`}
-                        >
-                          {p.itemType === "BULK_MATERIAL"
-                            ? "Bulk Raw"
-                            : p.itemType === "PACKAGING_MATERIAL"
-                            ? "Packaging"
-                            : "Finished"}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F2EBD8] text-[#493020] border border-[#E8E2D5]">
-                          {p.category}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 text-[#493020] font-mono text-[11px] font-semibold">
-                        {p.hsnCode || "—"}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono ${
+                          className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold font-mono ${
                             p.gstRate === 12
                               ? "bg-[#FCF4E8] text-[#A96B13]"
                               : "bg-[#EAF4EE] text-[#28764A]"
@@ -1092,7 +1072,7 @@ export default function ProductsPage() {
                           {p.gstRate}% GST
                         </span>
                       </td>
-                      <td className="px-5 py-3.5 text-right font-mono font-medium tabular-nums text-[#77736A]">
+                      <td className="px-5 py-3.5 text-right font-mono tabular-nums text-[#77736A]">
                         <MoneyDisplay paise={p.costPricePaise} />
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono font-bold text-[#493020] tabular-nums">
@@ -1102,7 +1082,7 @@ export default function ProductsPage() {
                         <span
                           className={
                             p.availableStock <= p.reorderLevel
-                              ? "text-[#B83C32] font-bold"
+                              ? "text-[#B83C32]"
                               : "text-[#28764A]"
                           }
                         >
@@ -1113,10 +1093,9 @@ export default function ProductsPage() {
                         <div className="flex items-center justify-center gap-2">
                           <button
                             onClick={() => handleOpenEditModal(p)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#493020] bg-[#F2EBD8] hover:bg-[#E8DFC7] border border-[#E8E2D5] transition-colors"
-                            title="Edit SKU Details & Pricing"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#493020] bg-[#F2EBD8] hover:bg-[#E8DFC7] border border-[#E8E2D5]"
                           >
-                            <Pencil className="w-3 h-3 text-[#493020]" />
+                            <Pencil className="w-3 h-3" />
                             <span>Edit</span>
                           </button>
                           <button
@@ -1124,6 +1103,132 @@ export default function ProductsPage() {
                             className="text-[11px] font-bold text-[#77736A] hover:text-[#493020] hover:underline"
                           >
                             View
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Subsection B: Packaging Materials — Labels, Jars, Bottles, Caps, Seals & Pouches */}
+          <div className="bg-white border border-[#E8E2D5] rounded-2xl shadow-xs overflow-hidden">
+            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#493020]">
+                  2. Packaging Materials — Labels, Jars, Bottles, Caps &amp; Seals ({filteredPackagingSupplies.length})
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  Glass jars, PET bottles, labels, flip-top &amp; metal caps, induction seals, tins, and pouches
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: "ALL", label: `All (${packagingSupplies.length})` },
+                  { id: "JARS_BOTTLES", label: "Jars & Bottles" },
+                  { id: "LABELS", label: "Labels" },
+                  { id: "CAPS_SEALS", label: "Caps & Seals" },
+                  { id: "POUCHES_TINS", label: "Pouches, Cans & Tins" },
+                ].map((btn) => (
+                  <button
+                    key={btn.id}
+                    onClick={() => setPackagingSubFilter(btn.id as any)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all ${
+                      packagingSubFilter === btn.id
+                        ? "bg-[#493020] text-white font-bold"
+                        : "bg-white text-[#77736A] hover:bg-[#F2EBD8] border border-[#E8E2D5]"
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormData((prev) => ({
+                      ...prev,
+                      itemType: "PACKAGING_MATERIAL",
+                      category: "Packaging Supplies",
+                      unit: "PCS",
+                      gstRate: "18",
+                      sellingRupees: "0",
+                    }));
+                    setIsModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-[#E4BF22] hover:bg-[#cfac18] text-[#493020] ml-1"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Packaging</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FCFAF3]/60 border-b border-[#E8E2D5] text-[10px] font-bold text-[#77736A] uppercase tracking-wider">
+                  <tr>
+                    <th className="px-5 py-3">SKU</th>
+                    <th className="px-5 py-3">Packaging Item</th>
+                    <th className="px-5 py-3 text-right">Unit Cost (₹)</th>
+                    <th className="px-5 py-3 text-right">On-Hand Stock</th>
+                    <th className="px-5 py-3 text-right">Reorder At</th>
+                    <th className="px-5 py-3 text-right">Total Value</th>
+                    <th className="px-5 py-3 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8E2D5] text-[#29271F]">
+                  {filteredPackagingSupplies.map((p) => (
+                    <tr key={p.id} className="hover:bg-[#FCFAF3]/80 transition-colors">
+                      <td className="px-5 py-3 font-mono font-bold text-[#493020]">
+                        {p.sku}
+                      </td>
+                      <td className="px-5 py-3 font-semibold">{p.name}</td>
+                      <td className="px-5 py-3 text-right font-mono tabular-nums text-[#77736A]">
+                        <MoneyDisplay paise={p.costPricePaise} />
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono font-bold tabular-nums">
+                        <span
+                          className={
+                            p.availableStock <= p.reorderLevel
+                              ? "text-[#B83C32]"
+                              : "text-[#28764A]"
+                          }
+                        >
+                          {p.availableStock} {p.unit}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-[#77736A]">
+                        {p.reorderLevel} {p.unit}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono font-bold text-[#493020] tabular-nums">
+                        <MoneyDisplay paise={p.availableStock * p.costPricePaise} />
+                      </td>
+                      <td className="px-5 py-3 text-center">
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMovementForm((prev) => ({
+                                ...prev,
+                                type: "PURCHASE",
+                                productSku: p.sku,
+                                unitCostRupees: (p.costPricePaise / 100).toString(),
+                              }));
+                              setIsMovementModalOpen(true);
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#28764A] bg-[#EAF4EE] hover:bg-[#d8ecdf] border border-[#BCDDCB]"
+                          >
+                            + Stock In
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditModal(p)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#493020] bg-[#F2EBD8] hover:bg-[#E8DFC7] border border-[#E8E2D5]"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
                           </button>
                         </div>
                       </td>
@@ -1299,6 +1404,34 @@ export default function ProductsPage() {
             )}
 
             <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-xs">
+              <div>
+                <label className="block text-[#77736A] font-semibold mb-1">
+                  Inventory Section *
+                </label>
+                <select
+                  value={formData.itemType}
+                  onChange={(e) => {
+                    const val = e.target.value as "FINISHED_GOOD" | "BULK_MATERIAL" | "PACKAGING_MATERIAL";
+                    setFormData({
+                      ...formData,
+                      itemType: val,
+                      unit: val === "BULK_MATERIAL" ? "LTR" : val === "PACKAGING_MATERIAL" ? "PCS" : "JAR",
+                      category:
+                        val === "BULK_MATERIAL"
+                          ? "Raw Materials / Seeds"
+                          : val === "PACKAGING_MATERIAL"
+                          ? "Packaging Supplies"
+                          : formData.category,
+                    });
+                  }}
+                  className="w-full px-3 py-1.5 bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl font-semibold text-[#493020] focus:outline-none focus:ring-1 focus:ring-[#E4BF22]"
+                >
+                  <option value="FINISHED_GOOD">Final Packaged Product (Retail SKU)</option>
+                  <option value="BULK_MATERIAL">Raw Material (Bulk Oil, Ghee, Jaggery)</option>
+                  <option value="PACKAGING_MATERIAL">Packaging Material (Label, Jar, Bottle, Cap, Seal)</option>
+                </select>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[#77736A] font-semibold mb-1">

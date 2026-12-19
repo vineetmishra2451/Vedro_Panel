@@ -33,6 +33,35 @@ import { formatDate, formatINR } from "@/lib/format";
 import { getCachedData, setCachedData } from "@/lib/cache";
 import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
+interface CustomerOrderLine {
+  id: string;
+  sku: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  unitPricePaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+}
+
+interface CustomerOrderSummary {
+  id: string;
+  orderNumber: string;
+  date: string;
+  status: string;
+  channel: string;
+  paymentMode?: string;
+  subtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+  invoiceNumber?: string;
+  notes?: string;
+  createdBy?: string;
+  lines: CustomerOrderLine[];
+}
+
 interface CustomerRecord {
   id: string;
   name: string;
@@ -44,6 +73,7 @@ interface CustomerRecord {
   totalSpentPaise: number;
   createdAt: string;
   notes?: string;
+  orders?: CustomerOrderSummary[];
 }
 
 interface PartnerRecord {
@@ -559,7 +589,19 @@ export default function CustomersPage() {
                           {cust.source}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5 font-mono">{cust.orderCount}</td>
+                      <td className="px-5 py-3.5 font-mono">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDrawerCustomer(cust)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FCFAF3] hover:bg-[#F2EBD8] border border-[#E8E2D5] text-[#493020] font-bold text-xs transition-colors"
+                          title="View complete order history"
+                        >
+                          <span>{cust.orderCount}</span>
+                          <span className="text-[10px] font-sans font-semibold text-[#77736A]">
+                            {cust.orderCount === 1 ? "order" : "orders"}
+                          </span>
+                        </button>
+                      </td>
                       <td className="px-5 py-3.5 text-right font-mono font-bold tabular-nums">
                         <MoneyDisplay paise={cust.totalSpentPaise} />
                       </td>
@@ -567,10 +609,10 @@ export default function CustomersPage() {
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             onClick={() => setSelectedDrawerCustomer(cust)}
-                            className="px-2 py-1 text-[11px] font-semibold text-[#493020] hover:bg-[#F2EBD8]/60 rounded transition-colors"
-                            title="View Full Profile"
+                            className="px-2.5 py-1 text-[11px] font-bold text-[#493020] bg-[#F2EBD8]/70 hover:bg-[#E8DFC7] rounded-lg transition-colors"
+                            title="View Full Profile & Orders"
                           >
-                            Profile
+                            Orders &amp; Profile
                           </button>
                           <button
                             onClick={() => openEditModal(cust)}
@@ -801,36 +843,38 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {/* Customer Drawer */}
+      {/* Customer Drawer with Complete Order Details */}
       {selectedDrawerCustomer && (
         <div className="fixed inset-0 z-50 flex justify-end bg-[#493020]/40 backdrop-blur-xs">
-          <div className="bg-white w-full max-w-md h-full shadow-2xl border-l border-[#E8E2D5] p-6 flex flex-col justify-between overflow-y-auto">
+          <div className="fixed inset-0" onClick={() => setSelectedDrawerCustomer(null)} />
+          <div className="relative z-10 bg-white w-full max-w-2xl h-full shadow-2xl border-l border-[#E8E2D5] p-6 flex flex-col justify-between overflow-y-auto">
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-[#E8E2D5]">
                 <div>
                   <span className="text-[10px] font-bold text-[#77736A] uppercase tracking-wider">
-                    Customer Profile
+                    Customer Profile &amp; Order History
                   </span>
-                  <h3 className="text-base font-bold text-[#29271F]">
+                  <h3 className="text-lg font-bold text-[#493020]">
                     {selectedDrawerCustomer.name}
                   </h3>
                 </div>
                 <button
                   onClick={() => setSelectedDrawerCustomer(null)}
-                  className="p-1 rounded-md text-[#77736A] hover:text-[#29271F]"
+                  className="p-1.5 rounded-lg text-[#77736A] hover:text-[#29271F] hover:bg-[#FCFAF3]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="mt-5 space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-3">
+              <div className="mt-4 space-y-5 text-xs">
+                {/* Summary Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl p-3.5">
                   <div>
                     <span className="text-[10px] text-[#77736A] block uppercase font-bold">
                       Phone
                     </span>
                     <span className="font-mono font-semibold text-[#29271F]">
-                      {selectedDrawerCustomer.phone}
+                      {selectedDrawerCustomer.phone || "—"}
                     </span>
                   </div>
                   <div>
@@ -841,55 +885,184 @@ export default function CustomersPage() {
                       {selectedDrawerCustomer.city || "—"}
                     </span>
                   </div>
-                </div>
-
-                {selectedDrawerCustomer.email && (
-                  <div className="pt-3 border-t border-[#E8E2D5]">
-                    <span className="text-[10px] text-[#77736A] block uppercase font-bold">
-                      Email
-                    </span>
-                    <span className="text-[#29271F]">{selectedDrawerCustomer.email}</span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#E8E2D5]">
                   <div>
                     <span className="text-[10px] text-[#77736A] block uppercase font-bold">
                       Total Orders
                     </span>
-                    <span className="font-mono text-base font-bold text-[#29271F]">
-                      {selectedDrawerCustomer.orderCount}
+                    <span className="font-mono text-sm font-bold text-[#493020]">
+                      {selectedDrawerCustomer.orders?.length ?? selectedDrawerCustomer.orderCount}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-[#77736A] block uppercase font-bold">
                       Lifetime Spend
                     </span>
-                    <span className="font-mono text-base font-bold text-[#493020]">
+                    <span className="font-mono text-sm font-bold text-[#28764A]">
                       {formatINR(selectedDrawerCustomer.totalSpentPaise)}
                     </span>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-[#E8E2D5]">
-                  <span className="text-[10px] text-[#77736A] block uppercase font-bold">
-                    Acquisition Channel / Referral
-                  </span>
-                  <span className="inline-flex items-center px-2 py-0.5 mt-1 rounded text-xs font-semibold bg-[#FCFAF3] text-[#29271F] border border-[#E8E2D5]">
-                    {selectedDrawerCustomer.source}
-                  </span>
+                {/* Email, Source, Notes */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[10px] text-[#77736A] block uppercase font-bold">
+                      Channel / Referral
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 mt-1 rounded text-xs font-semibold bg-[#FCFAF3] text-[#29271F] border border-[#E8E2D5]">
+                      {selectedDrawerCustomer.source}
+                    </span>
+                  </div>
+                  {selectedDrawerCustomer.email && (
+                    <div>
+                      <span className="text-[10px] text-[#77736A] block uppercase font-bold">
+                        Email
+                      </span>
+                      <span className="text-[#29271F] font-mono block mt-1">
+                        {selectedDrawerCustomer.email}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {selectedDrawerCustomer.notes && (
-                  <div className="pt-3 border-t border-[#E8E2D5]">
-                    <span className="text-[10px] text-[#77736A] block uppercase font-bold">
-                      Notes / Remarks
+                  <div className="bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl p-3">
+                    <span className="text-[10px] text-[#77736A] block uppercase font-bold mb-1">
+                      Notes
                     </span>
-                    <p className="text-[11px] text-[#77736A] mt-1 leading-relaxed">
+                    <p className="text-[11px] text-[#29271F] whitespace-pre-line leading-relaxed">
                       {selectedDrawerCustomer.notes}
                     </p>
                   </div>
                 )}
+
+                {/* Complete Order History */}
+                <div className="pt-2 border-t border-[#E8E2D5] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-[#493020] uppercase tracking-wider">
+                      Complete Order Details ({selectedDrawerCustomer.orders?.length || 0})
+                    </h4>
+                  </div>
+
+                  {!selectedDrawerCustomer.orders || selectedDrawerCustomer.orders.length === 0 ? (
+                    <div className="p-6 text-center bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl text-[#77736A]">
+                      No orders linked to this customer yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {selectedDrawerCustomer.orders.map((ord) => (
+                        <div
+                          key={ord.id}
+                          className="border border-[#E8E2D5] rounded-xl overflow-hidden bg-white shadow-2xs"
+                        >
+                          {/* Order Header */}
+                          <div className="px-3.5 py-2.5 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono font-bold text-[#493020]">
+                                {ord.orderNumber}
+                              </span>
+                              <span className="text-[11px] text-[#77736A] font-mono">
+                                {formatDate(ord.date)}
+                              </span>
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F2EBD8] text-[#493020] border border-[#E8E2D5]">
+                                {ord.channel}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  ord.status === "FULFILLED" || ord.status === "CONFIRMED"
+                                    ? "bg-[#EAF4EE] text-[#28764A]"
+                                    : ord.status === "CANCELLED"
+                                    ? "bg-[#FBECEB] text-[#B83C32]"
+                                    : "bg-[#FCF4E8] text-[#A96B13]"
+                                }`}
+                              >
+                                {ord.status}
+                              </span>
+                            </div>
+                            <div className="font-mono font-bold text-sm text-[#493020]">
+                              {formatINR(ord.totalPaise)}
+                            </div>
+                          </div>
+
+                          {/* Order Line Items */}
+                          <div className="p-3.5 space-y-2.5">
+                            {ord.lines.length > 0 ? (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-[11px]">
+                                  <thead className="text-[10px] text-[#77736A] uppercase border-b border-[#E8E2D5]">
+                                    <tr>
+                                      <th className="pb-1.5">Product / SKU</th>
+                                      <th className="pb-1.5 text-right">Qty</th>
+                                      <th className="pb-1.5 text-right">Rate</th>
+                                      <th className="pb-1.5 text-right">GST</th>
+                                      <th className="pb-1.5 text-right">Total</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#F3EFE7]">
+                                    {ord.lines.map((line) => (
+                                      <tr key={line.id}>
+                                        <td className="py-1.5 pr-2">
+                                          <div className="font-semibold text-[#29271F]">
+                                            {line.productName}
+                                          </div>
+                                          {line.sku && (
+                                            <div className="text-[10px] font-mono text-[#77736A]">
+                                              {line.sku}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td className="py-1.5 text-right font-mono font-semibold">
+                                          {line.quantity} {line.unit}
+                                        </td>
+                                        <td className="py-1.5 text-right font-mono text-[#77736A]">
+                                          {formatINR(line.unitPricePaise)}
+                                        </td>
+                                        <td className="py-1.5 text-right font-mono text-[#77736A]">
+                                          {formatINR(line.taxPaise)}
+                                        </td>
+                                        <td className="py-1.5 text-right font-mono font-bold text-[#493020]">
+                                          {formatINR(line.totalPaise)}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-[#77736A]">
+                                Order total: {formatINR(ord.totalPaise)}
+                              </div>
+                            )}
+
+                            {/* Totals & Metadata Footer */}
+                            <div className="pt-2 border-t border-[#F3EFE7] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#77736A]">
+                              <div className="flex flex-wrap items-center gap-3 font-mono">
+                                <span>Subtotal: {formatINR(ord.subtotalPaise)}</span>
+                                {ord.discountPaise > 0 && (
+                                  <span className="text-rose-700">
+                                    Discount: -{formatINR(ord.discountPaise)}
+                                  </span>
+                                )}
+                                <span>GST: {formatINR(ord.taxPaise)}</span>
+                              </div>
+                              {ord.paymentMode && (
+                                <span className="font-semibold text-[#493020]">
+                                  Mode: {ord.paymentMode}
+                                </span>
+                              )}
+                            </div>
+
+                            {ord.notes && (
+                              <div className="text-[11px] text-[#77736A] bg-[#FCFAF3] px-2.5 py-1.5 rounded-lg border border-[#F3EFE7]">
+                                {ord.notes}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 

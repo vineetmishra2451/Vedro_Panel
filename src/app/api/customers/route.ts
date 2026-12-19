@@ -40,6 +40,43 @@ export async function GET(req: Request) {
             totalSpentPaise: true,
             createdAt: true,
             notes: true,
+            orders: {
+              orderBy: { date: "desc" },
+              select: {
+                id: true,
+                orderNumber: true,
+                date: true,
+                status: true,
+                subtotalPaise: true,
+                discountPaise: true,
+                taxPaise: true,
+                totalPaise: true,
+                notes: true,
+                invoiceNumber: true,
+                createdBy: true,
+                channel: { select: { name: true } },
+                lines: {
+                  select: {
+                    id: true,
+                    quantity: true,
+                    unitPricePaise: true,
+                    discountPaise: true,
+                    taxableAmountPaise: true,
+                    cgstPaise: true,
+                    sgstPaise: true,
+                    igstPaise: true,
+                    totalPaise: true,
+                    product: {
+                      select: {
+                        sku: true,
+                        name: true,
+                        unit: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
           },
           orderBy: { createdAt: "desc" },
           take: limit,
@@ -53,18 +90,58 @@ export async function GET(req: Request) {
       ])
     );
 
-    const formattedCustomers = dbCustomers.map((c) => ({
-      id: c.id,
-      name: c.name,
-      phone: c.phone || "",
-      email: c.email || undefined,
-      city: c.city || undefined,
-      source: c.source || "Retail Walk-in",
-      orderCount: c.orderCount,
-      totalSpentPaise: c.totalSpentPaise,
-      createdAt: c.createdAt.toISOString(),
-      notes: c.notes || undefined,
-    }));
+    const formattedCustomers = dbCustomers.map((c) => {
+      const formattedOrders = (c.orders || []).map((o) => {
+        const paymentMatch = o.notes?.match(/Payment:\s*([A-Za-z0-9 /_-]+)/i);
+        const modeMatch = o.notes?.match(/Mode:\s*([A-Za-z0-9 /_-]+)/i);
+        return {
+          id: o.id,
+          orderNumber: o.orderNumber,
+          date: o.date.toISOString().split("T")[0],
+          status: o.status,
+          channel: o.channel?.name || "Direct",
+          paymentMode: modeMatch?.[1]?.trim() || paymentMatch?.[1]?.trim() || "UPI",
+          subtotalPaise: o.subtotalPaise,
+          discountPaise: o.discountPaise,
+          taxPaise: o.taxPaise,
+          totalPaise: o.totalPaise,
+          invoiceNumber: o.invoiceNumber || undefined,
+          notes: o.notes || undefined,
+          createdBy: o.createdBy,
+          lines: (o.lines || []).map((l) => ({
+            id: l.id,
+            sku: l.product?.sku || "",
+            productName: l.product?.name || "Vedro Product",
+            unit: l.product?.unit || "UNIT",
+            quantity: l.quantity,
+            unitPricePaise: l.unitPricePaise,
+            discountPaise: l.discountPaise,
+            taxPaise: (l.cgstPaise || 0) + (l.sgstPaise || 0) + (l.igstPaise || 0),
+            totalPaise: l.totalPaise,
+          })),
+        };
+      });
+
+      const computedCount = formattedOrders.length > 0 ? formattedOrders.length : c.orderCount;
+      const computedSpent =
+        formattedOrders.length > 0
+          ? formattedOrders.reduce((sum, o) => sum + o.totalPaise, 0)
+          : c.totalSpentPaise;
+
+      return {
+        id: c.id,
+        name: c.name,
+        phone: c.phone || "",
+        email: c.email || undefined,
+        city: c.city || undefined,
+        source: c.source || "Retail Walk-in",
+        orderCount: computedCount,
+        totalSpentPaise: computedSpent,
+        createdAt: c.createdAt.toISOString(),
+        notes: c.notes || undefined,
+        orders: formattedOrders,
+      };
+    });
 
     const defaultPartners = [
       { id: "partner-vivek", name: "Vivek" },

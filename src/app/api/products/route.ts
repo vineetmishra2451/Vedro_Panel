@@ -462,6 +462,7 @@ export async function POST(req: Request) {
       sku,
       name,
       category,
+      itemType,
       unit = "JAR",
       hsnCode,
       gstRate,
@@ -521,11 +522,17 @@ export async function POST(req: Request) {
       setCachedLocationId(locationId);
     }
 
+    const validItemType =
+      itemType === "BULK_MATERIAL" || itemType === "PACKAGING_MATERIAL"
+        ? itemType
+        : "FINISHED_GOOD";
+
     const createdProduct = await prisma.product.create({
       data: {
         companyId: DEFAULT_COMPANY_ID,
         sku: sku.trim().toUpperCase(),
         name: name.trim(),
+        itemType: validItemType,
         unit: unit.toUpperCase(),
         hsnCode: hsnCode?.trim() || null,
         costPricePaise,
@@ -556,6 +563,7 @@ export async function POST(req: Request) {
         id: true,
         sku: true,
         name: true,
+        itemType: true,
         unit: true,
         hsnCode: true,
         costPricePaise: true,

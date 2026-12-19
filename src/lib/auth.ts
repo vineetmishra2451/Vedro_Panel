@@ -4,31 +4,27 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
 
-// Preconfigured partner and admin credentials
-const DEFAULT_USERS = [
-  {
-    username: "admin",
-    email: "admin@vedro.com",
-    name: "Admin",
-    role: "ADMIN",
-  },
+const DEFAULT_COMPANY_ID = "vedro-company-main";
+
+// Only the 3 Founder accounts exist — all with full ADMIN access
+export const FOUNDER_ACCOUNTS = [
   {
     username: "vineet",
     email: "vineet@vedrolife.com",
     name: "Vineet Mishra",
-    role: "PARTNER",
+    role: "ADMIN",
   },
   {
     username: "vivek",
     email: "vivek@vedrolife.com",
     name: "Vivek",
-    role: "PARTNER",
+    role: "ADMIN",
   },
   {
     username: "varunesh",
     email: "varunesh@vedrolife.com",
     name: "Varunesh",
-    role: "PARTNER",
+    role: "ADMIN",
   },
 ];
 
@@ -60,31 +56,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const idInput = (username || email).toLowerCase().trim();
 
-        // 1. Check default credentials
-        const defaultUser = DEFAULT_USERS.find(
-          (u) => u.username.toLowerCase() === idInput || u.email.toLowerCase() === idInput
+        // Match founder alias (e.g. "vineet", "vivek", "varunesh", or full email)
+        const founderMatch = FOUNDER_ACCOUNTS.find(
+          (f) =>
+            f.username.toLowerCase() === idInput ||
+            f.email.toLowerCase() === idInput ||
+            f.name.toLowerCase() === idInput
         );
 
-        const configuredPassword = process.env.ADMIN_PASSWORD || "Vedro@Life123";
-        if (defaultUser && password === configuredPassword) {
-          return {
-            id: `usr-${defaultUser.username}`,
-            name: defaultUser.name,
-            email: defaultUser.email,
-            role: defaultUser.role,
-            companyId: "vedro-fmcg",
-          };
-        }
+        const lookupEmail = founderMatch ? founderMatch.email : idInput;
 
-        // 2. Query database for AppUser records
+        // 1. Always verify against database AppUser first so password resets work immediately
         try {
           const user = await prisma.appUser.findFirst({
             where: {
-              OR: [
-                { email: idInput },
-                { email: `${idInput}@vedro.com` },
-                { email: `${idInput}@vedrolife.com` },
-              ],
+              email: { equals: lookupEmail, mode: "insensitive" },
             },
             select: {
               id: true,
@@ -103,21 +89,33 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             },
           });
 
-          if (user && user.isActive && user.passwordHash) {
+          if (user) {
+            if (!user.isActive || !user.passwordHash) return null;
             const isValid = await bcrypt.compare(password, user.passwordHash);
-            if (isValid) {
-              const primaryMembership = user.memberships[0];
-              return {
-                id: user.id,
-                name: user.name,
-                email: user.email,
-                role: primaryMembership?.role || "PARTNER",
-                companyId: primaryMembership?.companyId || null,
-              };
-            }
+            if (!isValid) return null;
+
+            const primaryMembership = user.memberships[0];
+            return {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              role: primaryMembership?.role || "ADMIN",
+              companyId: primaryMembership?.companyId || DEFAULT_COMPANY_ID,
+            };
           }
         } catch (error) {
           console.error("Database auth lookup note:", error);
+        }
+
+        // 2. Fallback only if founder user has not been seeded to DB yet
+        if (founderMatch && password === "Vedro@123") {
+          return {
+            id: `usr-${founderMatch.username}`,
+            name: founderMatch.name,
+            email: founderMatch.email,
+            role: "ADMIN",
+            companyId: DEFAULT_COMPANY_ID,
+          };
         }
 
         return null;
@@ -130,8 +128,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = user.id;
         token.name = user.name;
         token.email = user.email;
-        token.role = (user as any).role;
-        token.companyId = (user as any).companyId;
+        token.role = (user as any).role || "ADMIN";
+        token.companyId = (user as any).companyId || DEFAULT_COMPANY_ID;
       }
       return token;
     },
@@ -140,8 +138,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.id = token.id as string;
         if (token.name) session.user.name = token.name as string;
         if (token.email) session.user.email = token.email as string;
-        (session.user as any).role = token.role as string;
-        (session.user as any).companyId = token.companyId as string;
+        (session.user as any).role = (token.role as string) || "ADMIN";
+        (session.user as any).companyId = (token.companyId as string) || DEFAULT_COMPANY_ID;
       }
       return session;
     },
@@ -150,18 +148,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async signIn({ user }) {
       await recordAuditLog({
         userId: user?.id || null,
-        userName: user?.name || user?.email || "Unknown User",
+        userName: user?.name || user?.email || "Founder",
         userEmail: user?.email || null,
-        userRole: (user as any)?.role || null,
+        userRole: (user as any)?.role || "ADMIN",
         module: "AUTH",
         action: "SIGN_IN",
         entity: "Session",
         entityId: user?.id || user?.email || "session",
-        summary: `${user?.name || user?.email || "User"} signed in to Vedro CRM Panel`,
+        summary: `${user?.name || user?.email || "Founder"} signed in`,
         after: {
           name: user?.name || null,
           email: user?.email || null,
-          role: (user as any)?.role || null,
+          role: (user as any)?.role || "ADMIN",
         },
         method: "POST",
         path: "/api/auth/callback/credentials",
@@ -171,14 +169,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const token = "token" in message ? message.token : null;
       await recordAuditLog({
         userId: (token?.id as string) || null,
-        userName: (token?.name as string) || (token?.email as string) || "User",
+        userName: (token?.name as string) || (token?.email as string) || "Founder",
         userEmail: (token?.email as string) || null,
-        userRole: (token?.role as string) || null,
+        userRole: (token?.role as string) || "ADMIN",
         module: "AUTH",
         action: "SIGN_OUT",
         entity: "Session",
         entityId: (token?.id as string) || (token?.email as string) || "session",
-        summary: `${(token?.name as string) || (token?.email as string) || "User"} signed out of Vedro CRM Panel`,
+        summary: `${(token?.name as string) || (token?.email as string) || "Founder"} signed out`,
         method: "POST",
         path: "/api/auth/signout",
       });

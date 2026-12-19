@@ -283,26 +283,13 @@ export function AuditLogViewer() {
 
   return (
     <div className="space-y-5 vedro-fade-in">
-      {/* Immutability Security Banner */}
-      <div className="bg-[#493020] text-[#FCFAF3] rounded-2xl p-4 sm:p-5 border border-[#3b2619] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#E4BF22]/15 border border-[#E4BF22]/40 flex items-center justify-center shrink-0 mt-0.5">
-            <Lock className="w-5 h-5 text-[#E4BF22]" />
-          </div>
-          <div>
-            <div className="flex items-center flex-wrap gap-2">
-              <h3 className="text-sm font-bold text-white">
-                Permanent Append-Only Audit Ledger
-              </h3>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#E4BF22] text-[#493020]">
-                <ShieldCheck className="w-3 h-3" />
-                Database Locked
-              </span>
-            </div>
-            <p className="text-xs text-[#F2EBD8]/80 mt-1 leading-relaxed">
-              Every create, edit, stock movement, packing batch, reversal, deletion, and sign-in across Vedro CRM is recorded with the user&apos;s identity and full before/after details. Records are locked by a PostgreSQL trigger and cannot be modified or deleted.
-            </p>
-          </div>
+      {/* Compact Header Actions Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#493020]">Activity History</h3>
+          <p className="text-xs text-[#77736A]">
+            All recorded CRM changes with user name and full details.
+          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -310,9 +297,9 @@ export function AuditLogViewer() {
           <button
             type="button"
             onClick={() => fetchLogs({ append: false, nextOffset: 0 })}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-[#3b2619] hover:bg-[#2F1E14] text-[#FCFAF3] border border-[#E4BF22]/25 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-[#F2EBD8] text-[#493020] border border-[#E8E2D5] transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#E4BF22] ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#493020] ${refreshing ? "animate-spin" : ""}`} />
             <span>Refresh</span>
           </button>
           <button
@@ -331,13 +318,13 @@ export function AuditLogViewer() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="bg-white border border-[#E8E2D5] rounded-2xl p-4 shadow-xs">
           <div className="flex items-center justify-between text-[11px] font-bold text-[#77736A] uppercase tracking-wider">
-            <span>Total Audit Events</span>
+            <span>Total Events</span>
             <Activity className="w-4 h-4 text-[#493020]" />
           </div>
           <div className="text-2xl font-bold text-[#493020] mt-2 font-mono tabular-nums">
             {stats.totalLogs.toLocaleString("en-IN")}
           </div>
-          <div className="text-[11px] text-[#77736A] mt-0.5">Permanent immutable entries</div>
+          <div className="text-[11px] text-[#77736A] mt-0.5">All recorded entries</div>
         </div>
 
         <div className="bg-white border border-[#E8E2D5] rounded-2xl p-4 shadow-xs">
@@ -433,11 +420,7 @@ export function AuditLogViewer() {
       <div className="bg-white border border-[#E8E2D5] rounded-2xl shadow-xs overflow-hidden">
         <div className="px-5 py-3.5 bg-[#FCFAF3] border-b border-[#E8E2D5] flex items-center justify-between text-xs font-bold text-[#77736A]">
           <span>
-            Showing {logs.length} of {total.toLocaleString("en-IN")} matching audit events
-          </span>
-          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#493020] uppercase tracking-wider">
-            <Lock className="w-3 h-3 text-[#A96B13]" />
-            Read-Only
+            Showing {logs.length} of {total.toLocaleString("en-IN")} events
           </span>
         </div>
 
@@ -602,10 +585,7 @@ export function AuditLogViewer() {
             {/* Drawer Header */}
             <div className="px-6 py-4 bg-[#493020] text-[#FCFAF3] flex items-center justify-between border-b border-[#3b2619]">
               <div>
-                <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#E4BF22]" />
-                  <h3 className="text-sm font-bold text-white">Immutable Audit Event Details</h3>
-                </div>
+                <h3 className="text-sm font-bold text-white">Change Details</h3>
                 <p className="text-[11px] text-[#F2EBD8]/75 font-mono mt-0.5">
                   ID: {selectedLog.id}
                 </p>
@@ -753,11 +733,11 @@ export function AuditLogViewer() {
               </div>
             </div>
 
-            {/* Immutable Lock Footer */}
+            {/* Footer */}
             <div className="px-6 py-3 bg-[#FCFAF3] border-t border-[#E8E2D5] flex items-center justify-between text-[11px] text-[#77736A]">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#493020]">
-                <ShieldCheck className="w-4 h-4 text-[#28764A]" />
-                Locked by PostgreSQL immutability trigger — cannot be edited or deleted
+              <span className="inline-flex items-center gap-1.5 text-[#77736A]">
+                <Lock className="w-3.5 h-3.5 text-[#77736A]" />
+                Read-only log entry
               </span>
               <button
                 type="button"

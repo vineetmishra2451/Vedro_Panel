@@ -46,9 +46,9 @@ export function MobileBottomNav({ onOpenMobileMenu }: MobileBottomNavProps) {
     { name: "Reports & GST", href: "/reports", icon: FileSpreadsheet },
     { name: "Marketing & Ads", href: "/marketing", icon: Megaphone },
     { name: "Forecasts & Projections", href: "/forecasts", icon: TrendingUp },
-    { name: "Activity & Audit Log", href: "/audit", icon: ShieldCheck, badge: "Locked" },
+    { name: "Activity Log", href: "/audit", icon: ShieldCheck },
     { name: "Data Imports & Staging", href: "/imports", icon: UploadCloud },
-    { name: "Settings & Audit Log", href: "/settings", icon: Settings },
+    { name: "Settings", href: "/settings", icon: Settings },
   ];
 
   return (

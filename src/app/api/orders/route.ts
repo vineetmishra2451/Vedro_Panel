@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { MovementType, MovementStatus } from "@prisma/client";
+import { MovementType, MovementStatus, LineType, TransactionStatus } from "@prisma/client";
 import { DEFAULT_CATALOG, ensureDefaultProducts } from "../products/route";
 import {
   getCachedLocationId,
@@ -537,6 +537,74 @@ export async function POST(req: Request) {
       notes: finalNotes || undefined,
       remainingStock: product ? availableStock - qty : undefined,
     };
+
+    // Automatically post balanced bank/cash receipt entry for PAID orders
+    if ((paymentStatus || "PAID") === "PAID" && totalPaise > 0) {
+      try {
+        const isCash = String(paymentMode || "").toLowerCase() === "cash";
+        const assetCode = isCash ? "1010" : "1000";
+        const assetName = isCash ? "Cash in Hand" : "Main Company Bank Account";
+
+        const [assetAcc, salesAcc] = await Promise.all([
+          prisma.account.upsert({
+            where: { companyId_code: { companyId: DEFAULT_COMPANY_ID, code: assetCode } },
+            update: {},
+            create: {
+              companyId: DEFAULT_COMPANY_ID,
+              code: assetCode,
+              name: assetName,
+              type: "ASSET",
+              isActive: true,
+            },
+            select: { id: true },
+          }),
+          prisma.account.upsert({
+            where: { companyId_code: { companyId: DEFAULT_COMPANY_ID, code: "4000" } },
+            update: {},
+            create: {
+              companyId: DEFAULT_COMPANY_ID,
+              code: "4000",
+              name: "Sales Revenue",
+              type: "REVENUE",
+              isActive: true,
+            },
+            select: { id: true },
+          }),
+        ]);
+
+        const receiptDesc = `Sales Receipt: Order ${newOrder.orderNumber} (${responseOrder.customerName})`;
+        await prisma.transaction.create({
+          data: {
+            companyId: DEFAULT_COMPANY_ID,
+            date: newOrder.date,
+            reference: newOrder.orderNumber,
+            description: receiptDesc,
+            status: TransactionStatus.POSTED,
+            createdBy: session?.user?.name || "Founder",
+            postedBy: session?.user?.name || "Founder",
+            postedAt: new Date(),
+            lines: {
+              create: [
+                {
+                  accountId: assetAcc.id,
+                  type: LineType.DEBIT,
+                  amountPaise: totalPaise,
+                  description: receiptDesc,
+                },
+                {
+                  accountId: salesAcc.id,
+                  type: LineType.CREDIT,
+                  amountPaise: totalPaise,
+                  description: receiptDesc,
+                },
+              ],
+            },
+          },
+        });
+      } catch (bankErr) {
+        console.error("Failed to post bank receipt for order:", bankErr);
+      }
+    }
 
     await recordAuditLog({
       session,

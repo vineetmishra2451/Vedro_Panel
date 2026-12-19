@@ -23,37 +23,45 @@ async function main() {
 
   console.log(`✓ Company ready: ${company.name} (${company.id})`);
 
-  // 2. Create Default Admin User
-  const seedPassword = process.env.ADMIN_PASSWORD || "Vedro@Life123";
+  // 2. Create ONLY the 3 Founder Admin Users (Vineet, Vivek, Varunesh)
+  const seedPassword = process.env.ADMIN_PASSWORD || "Vedro@123";
   const passwordHash = await bcrypt.hash(seedPassword, 10);
-  const adminUser = await prisma.appUser.upsert({
-    where: { email: "admin@vedro.com" },
-    update: { passwordHash },
-    create: {
-      email: "admin@vedro.com",
-      name: "Vedro Admin",
-      passwordHash,
-      isActive: true,
-    },
-  });
+  const founders = [
+    { name: "Vineet Mishra", email: "vineet@vedrolife.com" },
+    { name: "Vivek", email: "vivek@vedrolife.com" },
+    { name: "Varunesh", email: "varunesh@vedrolife.com" },
+  ];
 
-  // Assign Admin Membership to Vedro
-  await prisma.companyMember.upsert({
-    where: {
-      companyId_userId: {
-        companyId: company.id,
-        userId: adminUser.id,
+  for (const founder of founders) {
+    const founderUser = await prisma.appUser.upsert({
+      where: { email: founder.email },
+      update: { name: founder.name, passwordHash, isActive: true },
+      create: {
+        email: founder.email,
+        name: founder.name,
+        passwordHash,
+        isActive: true,
       },
-    },
-    update: { role: Role.ADMIN },
-    create: {
-      companyId: company.id,
-      userId: adminUser.id,
-      role: Role.ADMIN,
-    },
-  });
+    });
 
-  console.log(`✓ Admin user ready: ${adminUser.email}`);
+    await prisma.companyMember.upsert({
+      where: {
+        companyId_userId: {
+          companyId: company.id,
+          userId: founderUser.id,
+        },
+      },
+      update: { role: Role.ADMIN, isActive: true },
+      create: {
+        companyId: company.id,
+        userId: founderUser.id,
+        role: Role.ADMIN,
+        isActive: true,
+      },
+    });
+  }
+
+  console.log(`✓ 3 Founder ADMIN accounts ready`);
 
   // 3. Create the 3 Equal Partners (Vivek, Vineet, Varunesh) with ZERO opening balance
   const partnerNames = [

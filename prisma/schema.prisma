@@ -174,7 +174,6 @@ model AppUser {
   updatedAt    DateTime        @updatedAt
 
   memberships  CompanyMember[]
-  auditLogs    AuditLog[]
 
   @@index([name])
   @@index([isActive])
@@ -1025,7 +1024,6 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   company   Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  user      AppUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([companyId, entity, entityId])
   @@index([companyId, module, createdAt])

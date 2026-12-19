@@ -83,6 +83,14 @@ export default function OverviewDashboardPage() {
     { name: "Varunesh", balancePaise: 0, entriesCount: 0 },
   ]);
 
+  const [bankSummary, setBankSummary] = useState<{
+    balancePaise: number;
+    entriesCount: number;
+  }>({
+    balancePaise: 0,
+    entriesCount: 0,
+  });
+
   const totalPartnerCapitalPaise = partnerStats.reduce(
     (acc, p) => acc + p.balancePaise,
     0
@@ -159,11 +167,12 @@ export default function OverviewDashboardPage() {
           setLoading(true);
         }
 
-        const [ordersRes, expensesRes, productsRes, partnersRes] = await Promise.allSettled([
+        const [ordersRes, expensesRes, productsRes, partnersRes, bankRes] = await Promise.allSettled([
           fetch("/api/orders?limit=100"),
           fetch("/api/expenses?limit=100"),
           fetch("/api/products"),
           fetch("/api/partners"),
+          fetch("/api/bank"),
         ]);
 
         if (ordersRes.status === "fulfilled" && ordersRes.value.ok) {
@@ -204,6 +213,16 @@ export default function OverviewDashboardPage() {
               }))
             );
             setCachedData("partners", partData);
+          }
+        }
+
+        if (bankRes.status === "fulfilled" && bankRes.value.ok) {
+          const bankData = await bankRes.value.json();
+          if (bankData?.summary) {
+            setBankSummary({
+              balancePaise: bankData.summary.balancePaise || 0,
+              entriesCount: bankData.summary.entriesCount || 0,
+            });
           }
         }
       } catch (err) {
@@ -714,12 +733,16 @@ export default function OverviewDashboardPage() {
         />
 
         <KpiCard
-          title="Cash & Bank"
-          value={Math.max(0, totalNetRevenuePaise - (expenseSummary.totalCashOutflowPaise || 0))}
+          title="Main Company Bank"
+          value={bankSummary.balancePaise}
           format="currency"
-          drillDownHref="/finance"
+          drillDownHref="/finance?tab=bank"
           icon={<Wallet className="w-4 h-4" />}
-          subtext="Net liquid cash (inflow - outflow)"
+          subtext={
+            bankSummary.entriesCount > 0
+              ? `${bankSummary.entriesCount} bank ${bankSummary.entriesCount === 1 ? "entry" : "entries"}`
+              : "View & add bank entries"
+          }
         />
       </div>
 

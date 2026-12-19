@@ -91,10 +91,43 @@ const INITIAL_ACCOUNTS: AccountItem[] = [
   { code: "5600", name: "General & Administrative", type: "EXPENSE", balancePaise: 0 },
 ];
 
+interface BankLedgerEntry {
+  id: string;
+  transactionId: string;
+  date: string;
+  reference: string;
+  direction: "INFLOW" | "OUTFLOW";
+  amountPaise: number;
+  runningBalancePaise: number;
+  description: string;
+  contraAccountCode: string;
+  contraAccountName: string;
+  createdBy: string;
+  createdAt: string;
+}
+
 export default function FinancePage() {
-  const [activeTab, setActiveTab] = useState<"accounts" | "journals" | "reconciliation">("accounts");
+  const [activeTab, setActiveTab] = useState<"accounts" | "journals" | "bank">("bank");
   const [accounts, setAccounts] = useState<AccountItem[]>(INITIAL_ACCOUNTS);
   const [journals, setJournals] = useState<JournalRecord[]>([]);
+  const [bankEntries, setBankEntries] = useState<BankLedgerEntry[]>([]);
+  const [bankSummary, setBankSummary] = useState({
+    balancePaise: 0,
+    totalDepositsPaise: 0,
+    totalWithdrawalsPaise: 0,
+    entriesCount: 0,
+  });
+  const [isBankModalOpen, setIsBankModalOpen] = useState(false);
+  const [bankSubmitting, setBankSubmitting] = useState(false);
+  const [bankFormError, setBankFormError] = useState("");
+  const [bankForm, setBankForm] = useState({
+    date: new Date().toISOString().split("T")[0],
+    direction: "INFLOW" as "INFLOW" | "OUTFLOW",
+    amountRupees: "",
+    contraAccountCode: "3000",
+    reference: "",
+    description: "",
+  });
   const [availableProducts, setAvailableProducts] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedJournalDrawer, setSelectedJournalDrawer] = useState<JournalRecord | null>(null);
@@ -136,13 +169,14 @@ export default function FinancePage() {
       }
     }
 
-    // 2. Fetch fresh expenses & products in parallel
+    // 2. Fetch fresh expenses, bank ledger & products in parallel
     const loadFinanceData = async () => {
       try {
         setSyncing(true);
-        const [expRes, prodRes] = await Promise.allSettled([
+        const [expRes, prodRes, bankRes] = await Promise.allSettled([
           fetch("/api/expenses?limit=100"),
           fetch("/api/products"),
+          fetch("/api/bank"),
         ]);
 
         if (expRes.status === "fulfilled" && expRes.value.ok) {
@@ -163,6 +197,16 @@ export default function FinancePage() {
           }
           setCachedData("products", data);
         }
+
+        if (bankRes.status === "fulfilled" && bankRes.value.ok) {
+          const bData = await bankRes.value.json();
+          if (Array.isArray(bData.entries)) {
+            setBankEntries(bData.entries);
+          }
+          if (bData.summary) {
+            setBankSummary(bData.summary);
+          }
+        }
       } catch (err) {
         console.error("Failed to load finance data:", err);
       } finally {
@@ -174,13 +218,84 @@ export default function FinancePage() {
     loadFinanceData();
   }, []);
 
-  // React to ?action=new-entry or quick URL actions
+  const refreshBankAndLedger = async () => {
+    try {
+      const [expRes, bankRes] = await Promise.allSettled([
+        fetch("/api/expenses?limit=100"),
+        fetch("/api/bank"),
+      ]);
+      if (expRes.status === "fulfilled" && expRes.value.ok) {
+        const data = await expRes.value.json();
+        if (Array.isArray(data.journals)) setJournals(data.journals);
+        if (Array.isArray(data.accounts) && data.accounts.length > 0) setAccounts(data.accounts);
+        setCachedData("expenses", data);
+      }
+      if (bankRes.status === "fulfilled" && bankRes.value.ok) {
+        const bData = await bankRes.value.json();
+        if (Array.isArray(bData.entries)) setBankEntries(bData.entries);
+        if (bData.summary) setBankSummary(bData.summary);
+      }
+    } catch (err) {
+      console.error("Failed to refresh bank ledger:", err);
+    }
+  };
+
+  const handleBankEntrySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBankFormError("");
+    const amt = parseFloat(bankForm.amountRupees);
+    if (isNaN(amt) || amt <= 0) {
+      setBankFormError("Please enter a valid amount greater than ₹0.");
+      return;
+    }
+
+    setBankSubmitting(true);
+    try {
+      const res = await fetch("/api/bank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bankForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBankFormError(data.error || "Failed to save bank entry.");
+        return;
+      }
+
+      await refreshBankAndLedger();
+      setIsBankModalOpen(false);
+      setActiveTab("bank");
+      setSuccessMessage(data.message || "Bank entry saved.");
+      setBankForm({
+        date: new Date().toISOString().split("T")[0],
+        direction: "INFLOW",
+        amountRupees: "",
+        contraAccountCode: "3000",
+        reference: "",
+        description: "",
+      });
+      setTimeout(() => setSuccessMessage(""), 5000);
+    } catch {
+      setBankFormError("Network error while saving bank entry.");
+    } finally {
+      setBankSubmitting(false);
+    }
+  };
+
+  // React to ?action=new-entry or ?tab=bank URL actions
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       if (params.get("action") === "new-entry") {
         setModalMode("quick_expense");
         setIsModalOpen(true);
+      }
+      if (params.get("tab") === "bank") {
+        setActiveTab("bank");
+      } else if (params.get("tab") === "accounts") {
+        setActiveTab("accounts");
+      } else if (params.get("tab") === "journals") {
+        setActiveTab("journals");
       }
     }
   }, []);
@@ -670,11 +785,22 @@ export default function FinancePage() {
             Finance & Accounting
           </h2>
           <p className="text-xs text-[#77736A] mt-0.5">
-            Double-entry journals, chart of accounts, raw material procurement bills, and immutable audit logs.
+            Main company bank account, double-entry journals, chart of accounts, and expense bills.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setBankFormError("");
+              setIsBankModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#493020] hover:bg-[#3b2619] rounded-lg transition-colors shadow-xs"
+          >
+            <Building className="w-3.5 h-3.5 text-[#E4BF22]" />
+            <span>+ Add Bank Entry</span>
+          </button>
           <button
             onClick={() => {
               setModalMode("quick_expense");
@@ -750,10 +876,20 @@ export default function FinancePage() {
       )}
 
       {/* 4. Navigation Tabs */}
-      <div className="flex border-b border-[#E8E2D5] gap-6 text-xs">
+      <div className="flex border-b border-[#E8E2D5] gap-6 text-xs overflow-x-auto">
+        <button
+          onClick={() => setActiveTab("bank")}
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
+            activeTab === "bank"
+              ? "border-[#E4BF22] text-[#493020]"
+              : "border-transparent text-[#77736A] hover:text-[#29271F]"
+          }`}
+        >
+          Main Company Bank Account ({bankEntries.length})
+        </button>
         <button
           onClick={() => setActiveTab("accounts")}
-          className={`pb-2.5 font-bold transition-colors border-b-2 ${
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
             activeTab === "accounts"
               ? "border-[#E4BF22] text-[#493020]"
               : "border-transparent text-[#77736A] hover:text-[#29271F]"
@@ -763,23 +899,13 @@ export default function FinancePage() {
         </button>
         <button
           onClick={() => setActiveTab("journals")}
-          className={`pb-2.5 font-bold transition-colors border-b-2 ${
+          className={`pb-2.5 font-bold transition-colors border-b-2 whitespace-nowrap ${
             activeTab === "journals"
               ? "border-[#E4BF22] text-[#493020]"
               : "border-transparent text-[#77736A] hover:text-[#29271F]"
           }`}
         >
-          Journal Entries & Invoices ({journals.length})
-        </button>
-        <button
-          onClick={() => setActiveTab("reconciliation")}
-          className={`pb-2.5 font-bold transition-colors border-b-2 ${
-            activeTab === "reconciliation"
-              ? "border-[#E4BF22] text-[#493020]"
-              : "border-transparent text-[#77736A] hover:text-[#29271F]"
-          }`}
-        >
-          Bank & Cash Reconciliation
+          Journal Entries &amp; Invoices ({journals.length})
         </button>
       </div>
 
@@ -813,6 +939,15 @@ export default function FinancePage() {
                     </td>
                     <td className="px-5 py-3 font-semibold flex items-center gap-2">
                       <span>{acc.name}</span>
+                      {acc.code === "1000" && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("bank")}
+                          className="text-[10px] px-2 py-0.5 bg-[#FDF8E2] hover:bg-[#FAF2CE] text-[#493020] border border-[#E4BF22]/50 rounded-md font-bold"
+                        >
+                          View Entries ({bankEntries.length}) →
+                        </button>
+                      )}
                       {["1200", "1210", "5050", "5100"].includes(acc.code) && (
                         <span className="text-[9px] px-1.5 py-0.2 bg-[#F2EBD8] text-[#493020] rounded font-bold">
                           Food / Raw Material
@@ -973,14 +1108,321 @@ export default function FinancePage() {
         </div>
       )}
 
-      {/* Tab 3: Bank Reconciliation */}
-      {activeTab === "reconciliation" && (
-        <div className="bg-white border border-[#E8E2D5] rounded-xl p-12 text-center text-[#77736A] shadow-xs">
-          <ArrowRightLeft className="w-10 h-10 mx-auto mb-2.5 text-[#77736A]/40" />
-          <h4 className="font-bold text-[#29271F] text-sm">Bank & UPI Statement Matching</h4>
-          <p className="text-xs text-[#77736A] max-w-sm mx-auto mt-1 leading-relaxed">
-            Import monthly bank CSV feeds to compare statement balances against system ledger records and highlight unreconciled variances.
-          </p>
+      {/* Tab 3: Main Company Bank Account Passbook & Entries */}
+      {activeTab === "bank" && (
+        <div className="space-y-4">
+          {/* Summary Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="bg-[#493020] text-[#FCFAF3] rounded-2xl p-4 shadow-xs border border-[#3b2619]">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#E4BF22]">
+                Main Company Bank Balance (1000)
+              </div>
+              <div className="text-2xl font-bold font-mono tabular-nums mt-1.5 text-white">
+                <MoneyDisplay paise={bankSummary.balancePaise} />
+              </div>
+              <div className="text-[11px] text-[#F2EBD8]/75 mt-1">
+                {bankSummary.entriesCount} recorded {bankSummary.entriesCount === 1 ? "entry" : "entries"}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E8E2D5] rounded-2xl p-4 shadow-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#77736A]">
+                Total Deposits / Cash In
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums mt-1.5 text-[#28764A]">
+                +<MoneyDisplay paise={bankSummary.totalDepositsPaise} />
+              </div>
+              <div className="text-[11px] text-[#77736A] mt-1">
+                Sales receipts, founder deposits &amp; credits
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E8E2D5] rounded-2xl p-4 shadow-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#77736A]">
+                Total Withdrawals / Payments Out
+              </div>
+              <div className="text-xl font-bold font-mono tabular-nums mt-1.5 text-[#B83C32]">
+                -<MoneyDisplay paise={bankSummary.totalWithdrawalsPaise} />
+              </div>
+              <div className="text-[11px] text-[#77736A] mt-1">
+                Vendor bills, expenses &amp; withdrawals
+              </div>
+            </div>
+          </div>
+
+          {/* Bank Statement Table */}
+          <div className="bg-white border border-[#E8E2D5] rounded-2xl shadow-xs overflow-hidden">
+            <div className="p-4 bg-[#FCFAF3] border-b border-[#E8E2D5] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[#493020]">
+                  Main Company Bank Account Entries
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  Complete statement of deposits, sales receipts, and payments with running balance
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBankFormError("");
+                  setIsBankModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-[#E4BF22] hover:bg-[#cfac18] text-[#493020]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Bank Entry</span>
+              </button>
+            </div>
+
+            {bankEntries.length === 0 ? (
+              <div className="p-10 text-center text-[#77736A]">
+                <Building className="w-9 h-9 mx-auto mb-2 text-[#D6CEBE]" />
+                <div className="text-sm font-bold text-[#493020]">No bank entries yet</div>
+                <p className="text-xs mt-1">
+                  Add your opening bank balance, deposits, or payments using &ldquo;Add Bank Entry&rdquo;.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FCFAF3]/60 border-b border-[#E8E2D5] text-[10px] font-bold text-[#77736A] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Reference</th>
+                      <th className="px-4 py-3">Description &amp; Category</th>
+                      <th className="px-4 py-3 text-right">Deposit (In)</th>
+                      <th className="px-4 py-3 text-right">Withdrawal (Out)</th>
+                      <th className="px-4 py-3 text-right">Running Balance</th>
+                      <th className="px-4 py-3">By</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E8E2D5] text-[#29271F]">
+                    {bankEntries.map((entry) => (
+                      <tr key={entry.id} className="hover:bg-[#FCFAF3]/80 transition-colors">
+                        <td className="px-4 py-3 font-mono text-[#77736A] whitespace-nowrap">
+                          {formatDate(entry.date)}
+                        </td>
+                        <td className="px-4 py-3 font-mono font-bold text-[#493020] whitespace-nowrap">
+                          {entry.reference}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[#29271F]">{entry.description}</div>
+                          <div className="text-[10px] text-[#77736A]">
+                            {entry.contraAccountCode} • {entry.contraAccountName}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#28764A] whitespace-nowrap">
+                          {entry.direction === "INFLOW" ? (
+                            <span>+<MoneyDisplay paise={entry.amountPaise} /></span>
+                          ) : (
+                            <span className="text-[#D6CEBE]">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#B83C32] whitespace-nowrap">
+                          {entry.direction === "OUTFLOW" ? (
+                            <span>-<MoneyDisplay paise={entry.amountPaise} /></span>
+                          ) : (
+                            <span className="text-[#D6CEBE]">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#493020] whitespace-nowrap">
+                          <MoneyDisplay paise={entry.runningBalancePaise} />
+                        </td>
+                        <td className="px-4 py-3 text-[11px] text-[#77736A] whitespace-nowrap">
+                          {entry.createdBy}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Add Bank Entry Modal */}
+      {isBankModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#493020]/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#E8E2D5]">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E8E2D5]">
+              <div>
+                <h3 className="text-sm font-bold text-[#493020]">
+                  Add Main Company Bank Entry
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  Record a deposit, opening balance, transfer, or bank payment
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBankModalOpen(false)}
+                className="p-1 text-[#77736A] hover:text-[#29271F]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBankEntrySubmit} className="space-y-3.5 mt-4 text-xs">
+              {bankFormError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {bankFormError}
+                </div>
+              )}
+
+              {/* Direction toggle */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-[#FCFAF3] rounded-xl border border-[#E8E2D5]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBankForm((prev) => ({
+                      ...prev,
+                      direction: "INFLOW",
+                      contraAccountCode: "3000",
+                    }))
+                  }
+                  className={`py-2 rounded-lg font-bold transition-colors ${
+                    bankForm.direction === "INFLOW"
+                      ? "bg-[#EAF4EE] text-[#28764A] border border-[#BCDDCB]"
+                      : "text-[#77736A] hover:text-[#29271F]"
+                  }`}
+                >
+                  + Deposit / Cash In
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBankForm((prev) => ({
+                      ...prev,
+                      direction: "OUTFLOW",
+                      contraAccountCode: "5600",
+                    }))
+                  }
+                  className={`py-2 rounded-lg font-bold transition-colors ${
+                    bankForm.direction === "OUTFLOW"
+                      ? "bg-[#FBECEB] text-[#B83C32] border border-[#F4C4C0]"
+                      : "text-[#77736A] hover:text-[#29271F]"
+                  }`}
+                >
+                  − Withdrawal / Payment Out
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={bankForm.date}
+                    onChange={(e) => setBankForm({ ...bankForm, date: e.target.value })}
+                    className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 text-[#29271F]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                    Amount (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    placeholder="e.g. 50000"
+                    value={bankForm.amountRupees}
+                    onChange={(e) => setBankForm({ ...bankForm, amountRupees: e.target.value })}
+                    className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 font-mono font-bold text-[#493020]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                  {bankForm.direction === "INFLOW" ? "Source / Received From *" : "Paid Towards *"}
+                </label>
+                <select
+                  value={bankForm.contraAccountCode}
+                  onChange={(e) =>
+                    setBankForm({ ...bankForm, contraAccountCode: e.target.value })
+                  }
+                  className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 font-semibold text-[#493020]"
+                >
+                  {bankForm.direction === "INFLOW" ? (
+                    <>
+                      <option value="3000">Opening Balance / Company Equity (3000)</option>
+                      <option value="3020">Founder Deposit — Vineet Mishra (3020)</option>
+                      <option value="3010">Founder Deposit — Vivek (3010)</option>
+                      <option value="3030">Founder Deposit — Varunesh (3030)</option>
+                      <option value="4000">Customer Sales Receipt (4000)</option>
+                      <option value="1010">Cash Deposited from Cash in Hand (1010)</option>
+                      <option value="4100">Other Income / Refund / Interest (4100)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="5050">Raw Material Purchase Payment (5050)</option>
+                      <option value="5100">Packaging / Labels / Jars Payment (5100)</option>
+                      <option value="5200">Marketing &amp; Ads Payment (5200)</option>
+                      <option value="5300">Freight &amp; Logistics Payment (5300)</option>
+                      <option value="5400">Equipment &amp; Maintenance (5400)</option>
+                      <option value="5600">General Admin / Bank Charges (5600)</option>
+                      <option value="2000">Vendor Payable Settlement (2000)</option>
+                      <option value="1010">Cash Withdrawal to Cash in Hand (1010)</option>
+                      <option value="3020">Founder Repayment / Withdrawal — Vineet (3020)</option>
+                      <option value="3010">Founder Repayment / Withdrawal — Vivek (3010)</option>
+                      <option value="3030">Founder Repayment / Withdrawal — Varunesh (3030)</option>
+                    </>
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                  Reference / UTR / Cheque No.
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. UTR-42901827 or OPENING-BAL"
+                  value={bankForm.reference}
+                  onChange={(e) => setBankForm({ ...bankForm, reference: e.target.value })}
+                  className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 font-mono text-[#29271F]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                  Description / Notes *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Initial capital transfer into Vedro current account"
+                  value={bankForm.description}
+                  onChange={(e) => setBankForm({ ...bankForm, description: e.target.value })}
+                  className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 text-[#29271F]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E8E2D5]">
+                <button
+                  type="button"
+                  onClick={() => setIsBankModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-semibold text-[#77736A] hover:text-[#29271F]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={bankSubmitting}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#493020] bg-[#E4BF22] hover:bg-[#cfac18] rounded-xl disabled:opacity-50"
+                >
+                  {bankSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{bankSubmitting ? "Saving..." : "Save Bank Entry"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { PartnerTxnType } from "@prisma/client";
+import { PartnerTxnType, LineType, TransactionStatus } from "@prisma/client";
 import { isPartnersEnsured, setPartnersEnsured } from "@/lib/static-cache";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
 import { recordAuditLog } from "@/lib/audit";
@@ -228,6 +228,84 @@ export async function POST(req: Request) {
         },
       })
     );
+
+    // If transferred via Company Bank / UPI / Cheque, post matching entry into Account 1000
+    const normalizedMethod = String(paymentMethod || "").toUpperCase();
+    if (
+      ["BANK_TRANSFER", "UPI", "CHEQUE", "NEFT", "RTGS", "IMPS"].includes(normalizedMethod) &&
+      amountPaise !== 0
+    ) {
+      try {
+        const partnerCodeMap: Record<string, string> = {
+          vivek: "3010",
+          vineet: "3020",
+          varunesh: "3030",
+        };
+        const partnerAccCode =
+          partnerCodeMap[partner.name.toLowerCase().split(" ")[0]] || "3000";
+        const [bankAcc, partnerAcc] = await Promise.all([
+          prisma.account.upsert({
+            where: { companyId_code: { companyId: DEFAULT_COMPANY_ID, code: "1000" } },
+            update: { name: "Main Company Bank Account" },
+            create: {
+              companyId: DEFAULT_COMPANY_ID,
+              code: "1000",
+              name: "Main Company Bank Account",
+              type: "ASSET",
+              isActive: true,
+            },
+            select: { id: true },
+          }),
+          prisma.account.upsert({
+            where: { companyId_code: { companyId: DEFAULT_COMPANY_ID, code: partnerAccCode } },
+            update: {},
+            create: {
+              companyId: DEFAULT_COMPANY_ID,
+              code: partnerAccCode,
+              name: `Partner Capital - ${partner.name}`,
+              type: "EQUITY",
+              isActive: true,
+            },
+            select: { id: true },
+          }),
+        ]);
+
+        const isDeposit = amountPaise > 0;
+        const absAmount = Math.abs(amountPaise);
+        const bankDesc = `Partner ${isDeposit ? "Deposit" : "Withdrawal"} (${partner.name}): ${entry.reason}`;
+
+        await prisma.transaction.create({
+          data: {
+            companyId: DEFAULT_COMPANY_ID,
+            date: entry.date,
+            reference: refNumber,
+            description: bankDesc,
+            status: TransactionStatus.POSTED,
+            createdBy,
+            postedBy: createdBy,
+            postedAt: new Date(),
+            lines: {
+              create: [
+                {
+                  accountId: bankAcc.id,
+                  type: isDeposit ? LineType.DEBIT : LineType.CREDIT,
+                  amountPaise: absAmount,
+                  description: bankDesc,
+                },
+                {
+                  accountId: partnerAcc.id,
+                  type: isDeposit ? LineType.CREDIT : LineType.DEBIT,
+                  amountPaise: absAmount,
+                  description: bankDesc,
+                },
+              ],
+            },
+          },
+        });
+      } catch (bankErr) {
+        console.error("Failed to post bank entry for partner capital:", bankErr);
+      }
+    }
 
     await recordAuditLog({
       session,
