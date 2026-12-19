@@ -1,10 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { Lock, User, ArrowRight } from "lucide-react";
+import { Lock, User, ArrowRight, Loader2 } from "lucide-react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { VedroLogo } from "@/components/shared/vedro-logo";
+import {
+  SigningInOverlay,
+  markSigningIn,
+  clearSigningIn,
+} from "@/components/shared/loading-states";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -12,6 +17,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,20 +33,47 @@ export default function LoginPage() {
       });
 
       if (res?.error) {
+        clearSigningIn();
         setError("Invalid username or password. Please verify your credentials.");
+        setLoading(false);
       } else {
-        router.push("/");
+        // Keep the full-screen signing-in animation active across redirect until dashboard loads
+        markSigningIn();
+        setRedirecting(true);
+        router.replace("/");
         router.refresh();
       }
     } catch {
+      clearSigningIn();
       setError("An unexpected error occurred during sign in. Please try again.");
-    } finally {
       setLoading(false);
     }
   };
 
   return (
     <div className="sm:mx-auto sm:w-full sm:max-w-md">
+      {(loading || redirecting) && (
+        <SigningInOverlay
+          stages={
+            redirecting
+              ? [
+                  "Signing you in...",
+                  "Loading your Vedro dashboard...",
+                  "Fetching live business data...",
+                ]
+              : [
+                  "Signing you in...",
+                  "Verifying your credentials...",
+                  "Opening your Vedro dashboard...",
+                ]
+          }
+          subtitle={
+            redirecting
+              ? "Authentication complete — taking you to your dashboard"
+              : "Verifying credentials and preparing your workspace"
+          }
+        />
+      )}
       {/* Brand Header */}
       <div className="flex flex-col items-center justify-center mb-6">
         <VedroLogo variant="dark" size="lg" className="mb-2" />
@@ -103,11 +136,14 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={loading}
-            className="w-full mt-4 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-[#493020] bg-[#E4BF22] hover:bg-[#cfac18] disabled:opacity-50 rounded-xl transition-all shadow-xs active:scale-[0.99]"
+            disabled={loading || redirecting}
+            className="w-full mt-4 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-[#493020] bg-[#E4BF22] hover:bg-[#cfac18] disabled:opacity-60 rounded-xl transition-all shadow-xs active:scale-[0.99]"
           >
-            {loading ? (
-              <span>Signing in...</span>
+            {loading || redirecting ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Signing you in...</span>
+              </>
             ) : (
               <>
                 <span>Sign In to Dashboard</span>

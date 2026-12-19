@@ -10,6 +10,7 @@ import {
   setCachedChannelId,
 } from "@/lib/static-cache";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 import { checkPackingFeasibility } from "@/lib/packing-service";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
@@ -537,6 +538,17 @@ export async function POST(req: Request) {
       remainingStock: product ? availableStock - qty : undefined,
     };
 
+    await recordAuditLog({
+      session,
+      req,
+      module: "SALES",
+      action: "CREATE",
+      entity: "Order",
+      entityId: newOrder.id,
+      summary: `Created Sales Order ${newOrder.orderNumber} for ${responseOrder.customerName} (${qty} × ${responseOrder.sku || responseOrder.itemDescription}) — ₹${(totalPaise / 100).toLocaleString("en-IN")}`,
+      after: responseOrder,
+    });
+
     const res = NextResponse.json(
       {
         order: responseOrder,
@@ -632,7 +644,19 @@ export async function PUT(req: Request) {
     const [existingOrder, existingMovement, initialProduct] = await Promise.all([
       prisma.order.findUnique({
         where: { id },
-        select: { id: true, customerId: true, totalPaise: true, orderNumber: true },
+        select: {
+          id: true,
+          customerId: true,
+          totalPaise: true,
+          subtotalPaise: true,
+          discountPaise: true,
+          taxPaise: true,
+          orderNumber: true,
+          paymentStatus: true,
+          fulfillmentStatus: true,
+          notes: true,
+          date: true,
+        },
       }),
       prisma.inventoryMovement.findFirst({
         where: { orderId: id, type: MovementType.SALE },
@@ -825,6 +849,21 @@ export async function PUT(req: Request) {
       remainingStock: product ? availableHeadroom - qty : undefined,
     };
 
+    await recordAuditLog({
+      session,
+      req,
+      module: "SALES",
+      action: "UPDATE",
+      entity: "Order",
+      entityId: existingOrder.id,
+      summary: `Updated Sales Order ${existingOrder.orderNumber} for ${responseOrder.customerName} — ₹${(totalPaise / 100).toLocaleString("en-IN")} (${responseOrder.paymentStatus})`,
+      before: {
+        ...existingOrder,
+        previousQuantity: existingMovement?.quantity ?? null,
+      },
+      after: responseOrder,
+    });
+
     return withPerfHeaders(
       NextResponse.json({
         order: responseOrder,
@@ -869,7 +908,19 @@ export async function DELETE(req: Request) {
 
     const existingOrder = await prisma.order.findUnique({
       where: { id },
-      select: { id: true, customerId: true, totalPaise: true, orderNumber: true },
+      select: {
+        id: true,
+        customerId: true,
+        totalPaise: true,
+        subtotalPaise: true,
+        discountPaise: true,
+        taxPaise: true,
+        orderNumber: true,
+        paymentStatus: true,
+        fulfillmentStatus: true,
+        notes: true,
+        date: true,
+      },
     });
 
     if (!existingOrder) {
@@ -905,6 +956,18 @@ export async function DELETE(req: Request) {
         prisma.order.delete({ where: { id }, select: { id: true } }),
       ])
     );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "SALES",
+      action: "DELETE",
+      entity: "Order",
+      entityId: existingOrder.id,
+      summary: `Deleted Sales Order ${existingOrder.orderNumber} (₹${(existingOrder.totalPaise / 100).toLocaleString("en-IN")}) and restored stock`,
+      before: existingOrder,
+      after: null,
+    });
 
     return withPerfHeaders(
       NextResponse.json({

@@ -28,6 +28,7 @@ import { MoneyDisplay } from "@/components/shared/money-display";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatINR, formatDate, rupeesToPaise } from "@/lib/format";
 import { getCachedData, setCachedData, clearCachedData } from "@/lib/cache";
+import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
 interface AccountItem {
   code: string;
@@ -101,6 +102,8 @@ export default function FinancePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showInfoBanner, setShowInfoBanner] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(true);
 
   // Modal mode: "quick_expense" for user-friendly raw material/goods buying vs "manual_journal" for full double-entry
   const [modalMode, setModalMode] = useState<"quick_expense" | "manual_journal">("quick_expense");
@@ -109,13 +112,19 @@ export default function FinancePage() {
   useEffect(() => {
     // 1. Instant hydration
     const cachedExpenses = getCachedData<any>("expenses");
+    let hydratedFromCache = false;
     if (cachedExpenses) {
       if (Array.isArray(cachedExpenses.journals) && cachedExpenses.journals.length > 0) {
         setJournals(cachedExpenses.journals);
+        hydratedFromCache = true;
       }
       if (Array.isArray(cachedExpenses.accounts) && cachedExpenses.accounts.length > 0) {
         setAccounts(cachedExpenses.accounts);
+        hydratedFromCache = true;
       }
+    }
+    if (hydratedFromCache) {
+      setLoading(false);
     }
 
     const cachedProducts = getCachedData<any>("products");
@@ -127,12 +136,17 @@ export default function FinancePage() {
       }
     }
 
-    // 2. Fetch fresh expenses & accounts from database
-    const loadExpenses = async () => {
+    // 2. Fetch fresh expenses & products in parallel
+    const loadFinanceData = async () => {
       try {
-        const res = await fetch("/api/expenses?limit=100");
-        if (res.ok) {
-          const data = await res.json();
+        setSyncing(true);
+        const [expRes, prodRes] = await Promise.allSettled([
+          fetch("/api/expenses?limit=100"),
+          fetch("/api/products"),
+        ]);
+
+        if (expRes.status === "fulfilled" && expRes.value.ok) {
+          const data = await expRes.value.json();
           if (Array.isArray(data.journals)) {
             setJournals(data.journals);
           }
@@ -141,29 +155,23 @@ export default function FinancePage() {
           }
           setCachedData("expenses", data);
         }
-      } catch (err) {
-        console.error("Failed to load expenses:", err);
-      }
-    };
 
-    // 3. Fetch products catalog for the SKU selector
-    const loadProducts = async () => {
-      try {
-        const res = await fetch("/api/products");
-        if (res.ok) {
-          const data = await res.json();
+        if (prodRes.status === "fulfilled" && prodRes.value.ok) {
+          const data = await prodRes.value.json();
           if (Array.isArray(data.products)) {
             setAvailableProducts(data.products);
           }
           setCachedData("products", data);
         }
       } catch (err) {
-        console.error("Failed to load products for inventory linkage:", err);
+        console.error("Failed to load finance data:", err);
+      } finally {
+        setLoading(false);
+        setSyncing(false);
       }
     };
 
-    loadExpenses();
-    loadProducts();
+    loadFinanceData();
   }, []);
 
   // React to ?action=new-entry or quick URL actions
@@ -632,12 +640,23 @@ export default function FinancePage() {
       (j.supplierName && j.supplierName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
+  if (loading) {
+    return (
+      <PageLoadingState
+        title="Loading finance & accounting..."
+        subtitle="Fetching chart of accounts, double-entry journals, and expense totals"
+        cards={4}
+        rows={6}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center flex-wrap gap-2 mb-1">
             <span className="text-xs font-bold text-[#493020] uppercase tracking-wider">
               General Ledger & Audit
             </span>
@@ -645,6 +664,7 @@ export default function FinancePage() {
             <span className="text-xs text-[#77736A]">
               FY 2026–27 • Debits Equal Credits
             </span>
+            {syncing && <SyncingIndicator label="Syncing ledger..." />}
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#29271F]">
             Finance & Accounting

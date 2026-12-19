@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -167,6 +168,8 @@ export async function POST(req: Request) {
       })
     );
 
+    const existingBefore = customer ? { ...customer } : null;
+
     if (customer) {
       customer = await perf.step("update_customer", () =>
         prisma.customer.update({
@@ -199,6 +202,20 @@ export async function POST(req: Request) {
         })
       );
     }
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "CUSTOMERS",
+      action: existingBefore ? "UPDATE" : "CREATE",
+      entity: "Customer",
+      entityId: customer.id,
+      summary: existingBefore
+        ? `Updated customer "${customer.name}" (${customer.phone || "no phone"})`
+        : `Created customer "${customer.name}" (${customer.phone || "no phone"})`,
+      before: existingBefore,
+      after: customer,
+    });
 
     const responseCustomer = {
       id: customer.id,
@@ -261,6 +278,21 @@ export async function PUT(req: Request) {
       );
     }
 
+    const beforeCustomer = await prisma.customer.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        email: true,
+        city: true,
+        source: true,
+        orderCount: true,
+        totalSpentPaise: true,
+        notes: true,
+      },
+    });
+
     const updated = await perf.step("update_customer", () =>
       prisma.customer.update({
         where: { id },
@@ -286,6 +318,18 @@ export async function PUT(req: Request) {
         },
       })
     );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "CUSTOMERS",
+      action: "UPDATE",
+      entity: "Customer",
+      entityId: updated.id,
+      summary: `Edited customer "${updated.name}" (${updated.phone || "no phone"})`,
+      before: beforeCustomer,
+      after: updated,
+    });
 
     return withPerfHeaders(
       NextResponse.json({
@@ -336,6 +380,21 @@ export async function DELETE(req: Request) {
       );
     }
 
+    const beforeDelete = await prisma.customer.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        email: true,
+        city: true,
+        source: true,
+        orderCount: true,
+        totalSpentPaise: true,
+        notes: true,
+      },
+    });
+
     // Atomic transaction: safely unlink orders and delete customer in a single round trip
     await perf.step("tx_delete_customer", () =>
       prisma.$transaction([
@@ -348,6 +407,18 @@ export async function DELETE(req: Request) {
         }),
       ])
     );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "CUSTOMERS",
+      action: "DELETE",
+      entity: "Customer",
+      entityId: id,
+      summary: `Deleted customer "${beforeDelete?.name || id}" (${beforeDelete?.phone || "no phone"})`,
+      before: beforeDelete,
+      after: null,
+    });
 
     return withPerfHeaders(
       NextResponse.json({

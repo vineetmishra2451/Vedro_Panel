@@ -1006,23 +1006,33 @@ model ForecastMonth {
 
 model AuditLog {
   id        String   @id @default(cuid())
-  companyId String
-  userId    String
+  companyId String   @default("vedro-company-main")
+  userId    String?
+  userName  String   @default("System")
+  userEmail String?
+  userRole  String?
+  module    String   @default("SYSTEM")
   action    String
   entity    String
   entityId  String
+  summary   String?
   before    Json?
   after     Json?
+  method    String?
+  path      String?
   ipAddress String?
+  userAgent String?
   createdAt DateTime @default(now())
 
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user      AppUser? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([companyId, entity, entityId])
+  @@index([companyId, module, createdAt])
   @@index([companyId, createdAt])
   @@index([companyId])
   @@index([userId])
+  @@index([userName])
   @@index([action])
   @@index([entity])
   @@index([entityId])

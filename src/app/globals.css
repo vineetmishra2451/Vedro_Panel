@@ -137,3 +137,76 @@
 .btn-vedro-dark:hover {
   background-color: #3b2619;
 }
+
+/* Vedro Loading & Sign-In Animations */
+@keyframes vedro-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes vedro-progress {
+  0% {
+    transform: translateX(-100%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(0%) scaleX(0.65);
+  }
+  100% {
+    transform: translateX(100%) scaleX(0.35);
+  }
+}
+
+@keyframes vedro-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vedro-dot-pulse {
+  0%, 80%, 100% {
+    transform: scale(0.6);
+    opacity: 0.35;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.vedro-shimmer {
+  background: linear-gradient(
+    90deg,
+    #F3EFE7 25%,
+    #FAF6EC 50%,
+    #F3EFE7 75%
+  );
+  background-size: 200% 100%;
+  animation: vedro-shimmer 1.6s ease-in-out infinite;
+}
+
+.vedro-progress-bar {
+  animation: vedro-progress 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vedro-fade-in {
+  animation: vedro-fade-in 0.25s ease-out forwards;
+}
+
+.vedro-dot-1 {
+  animation: vedro-dot-pulse 1.2s ease-in-out infinite;
+}
+.vedro-dot-2 {
+  animation: vedro-dot-pulse 1.2s ease-in-out 0.2s infinite;
+}
+.vedro-dot-3 {
+  animation: vedro-dot-pulse 1.2s ease-in-out 0.4s infinite;
+}

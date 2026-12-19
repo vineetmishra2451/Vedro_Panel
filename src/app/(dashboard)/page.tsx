@@ -23,6 +23,13 @@ import { GlobalFilters, FilterState } from "@/components/layout/global-filters";
 import { MoneyDisplay } from "@/components/shared/money-display";
 import { formatINR, formatDate } from "@/lib/format";
 import { getCachedData, setCachedData } from "@/lib/cache";
+import {
+  PageLoadingState,
+  SigningInOverlay,
+  SyncingIndicator,
+  isSigningIn,
+  clearSigningIn,
+} from "@/components/shared/loading-states";
 
 interface OrderRecord {
   id: string;
@@ -47,6 +54,8 @@ interface OrderRecord {
 export default function OverviewDashboardPage() {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(true);
+  const [showSignInTransition, setShowSignInTransition] = useState(false);
 
   const [expenseSummary, setExpenseSummary] = useState<{
     totalExpensesPaise: number;
@@ -80,19 +89,32 @@ export default function OverviewDashboardPage() {
   );
 
   useEffect(() => {
-    // 1. Immediately hydrate from cached data if available (zero loading delay)
-    const cachedOrders = getCachedData<OrderRecord[]>("orders");
-    if (cachedOrders && Array.isArray(cachedOrders) && cachedOrders.length > 0) {
-      setOrders(cachedOrders);
-      setLoading(false);
+    // 1. Immediately hydrate from cached data if available (unless finishing fresh sign-in)
+    const comingFromSignIn = isSigningIn();
+    if (comingFromSignIn) {
+      setShowSignInTransition(true);
     }
 
+    const cachedOrders = getCachedData<OrderRecord[]>("orders");
     const cachedExpenses = getCachedData<any>("expenses");
+    const cachedProducts = getCachedData<any>("products");
+    const cachedPartners = getCachedData<any>("partners");
+
+    const hasCachedOverview = Boolean(
+      (cachedOrders && Array.isArray(cachedOrders) && cachedOrders.length > 0) ||
+        cachedExpenses?.summary ||
+        cachedProducts ||
+        cachedPartners?.partnerStats
+    );
+
+    if (cachedOrders && Array.isArray(cachedOrders) && cachedOrders.length > 0) {
+      setOrders(cachedOrders);
+    }
+
     if (cachedExpenses?.summary) {
       setExpenseSummary(cachedExpenses.summary);
     }
 
-    const cachedProducts = getCachedData<any>("products");
     if (cachedProducts) {
       if (typeof cachedProducts.totalInventoryValuePaise === "number") {
         setInventoryStats({
@@ -115,7 +137,6 @@ export default function OverviewDashboardPage() {
       }
     }
 
-    const cachedPartners = getCachedData<any>("partners");
     if (cachedPartners?.partnerStats) {
       setPartnerStats(
         cachedPartners.partnerStats.map((p: any) => ({
@@ -126,10 +147,15 @@ export default function OverviewDashboardPage() {
       );
     }
 
+    if (hasCachedOverview && !comingFromSignIn) {
+      setLoading(false);
+    }
+
     // 2. Refresh in the background (stale-while-revalidate) in parallel
     const fetchOverviewData = async () => {
       try {
-        if (!cachedOrders || cachedOrders.length === 0) {
+        setSyncing(true);
+        if (!hasCachedOverview) {
           setLoading(true);
         }
 
@@ -184,6 +210,9 @@ export default function OverviewDashboardPage() {
         console.error("Failed to load overview data:", err);
       } finally {
         setLoading(false);
+        setSyncing(false);
+        clearSigningIn();
+        setShowSignInTransition(false);
       }
     };
 
@@ -589,16 +618,44 @@ export default function OverviewDashboardPage() {
     },
   ];
 
+  if (showSignInTransition) {
+    return (
+      <SigningInOverlay
+        stages={[
+          "Signing you in...",
+          "Loading your Vedro dashboard...",
+          "Fetching live revenue, inventory & ledger...",
+        ]}
+        subtitle="Almost ready — syncing your latest business metrics"
+      />
+    );
+  }
+
+  if (loading) {
+    return (
+      <PageLoadingState
+        title="Loading business overview..."
+        subtitle="Fetching live sales, expenses, inventory value, and partner balances"
+        cards={4}
+        showChart={true}
+        rows={5}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Header Bar */}
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight text-[#493020]">
-          Overview
-        </h2>
-        <p className="text-xs text-[#77736A] mt-0.5">
-          Real-time financial performance, live sales orders, and operating health.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-[#493020]">
+            Overview
+          </h2>
+          <p className="text-xs text-[#77736A] mt-0.5">
+            Real-time financial performance, live sales orders, and operating health.
+          </p>
+        </div>
+        {syncing && <SyncingIndicator label="Updating live metrics..." />}
       </div>
 
       {/* 2. Global Filter Controls */}

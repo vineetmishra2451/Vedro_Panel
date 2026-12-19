@@ -9,6 +9,7 @@ import {
   setCachedLocationId,
 } from "@/lib/static-cache";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -432,6 +433,28 @@ export async function POST(req: Request) {
         },
       });
 
+      await recordAuditLog({
+        session,
+        req,
+        module: "INVENTORY",
+        action: "STOCK_MOVEMENT",
+        entity: "InventoryMovement",
+        entityId: movement.id,
+        summary: `Recorded ${movement.type} of ${qty} ${targetProduct.unit} for ${targetProduct.sku} (${targetProduct.name})`,
+        after: {
+          movementId: movement.id,
+          sku: targetProduct.sku,
+          productName: targetProduct.name,
+          type: movement.type,
+          quantity: qty,
+          unitCostPaise,
+          totalCostPaise: qty * unitCostPaise,
+          supplierName: supplierName || null,
+          reference: movement.reference,
+          reason: movement.reason,
+        },
+      });
+
       return NextResponse.json({ success: true, movement });
     }
 
@@ -541,6 +564,22 @@ export async function POST(req: Request) {
       },
     });
 
+    await recordAuditLog({
+      session,
+      req,
+      module: "INVENTORY",
+      action: "CREATE",
+      entity: "Product",
+      entityId: createdProduct.id,
+      summary: `Created Product SKU ${createdProduct.sku} ("${createdProduct.name}")`,
+      after: {
+        ...createdProduct,
+        initialStock: initialQty,
+        category: category || "General",
+        gstRate: parseFloat(gstRate) || 5,
+      },
+    });
+
     return NextResponse.json({
       product: {
         ...createdProduct,
@@ -566,15 +605,32 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: "Product id or sku required" }, { status: 400 });
     }
 
-    const updated = await prisma.product.update({
-      where: id
-        ? { id }
-        : {
-            companyId_sku: {
-              companyId: DEFAULT_COMPANY_ID,
-              sku: sku.toUpperCase(),
-            },
+    const whereClause = id
+      ? { id }
+      : {
+          companyId_sku: {
+            companyId: DEFAULT_COMPANY_ID,
+            sku: sku.toUpperCase(),
           },
+        };
+
+    const beforeProduct = await prisma.product.findUnique({
+      where: whereClause,
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        unit: true,
+        hsnCode: true,
+        costPricePaise: true,
+        sellingPricePaise: true,
+        reorderLevel: true,
+        isActive: true,
+      },
+    });
+
+    const updated = await prisma.product.update({
+      where: whereClause,
       data: {
         ...(name ? { name } : {}),
         ...(costRupees !== undefined
@@ -584,6 +640,28 @@ export async function PUT(req: Request) {
           ? { sellingPricePaise: Math.round(parseFloat(sellingRupees) * 100) }
           : {}),
         ...(reorderLevel !== undefined ? { reorderLevel: parseInt(reorderLevel) } : {}),
+      },
+    });
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "INVENTORY",
+      action: "UPDATE",
+      entity: "Product",
+      entityId: updated.id,
+      summary: `Updated Product SKU ${updated.sku} ("${updated.name}")`,
+      before: beforeProduct,
+      after: {
+        id: updated.id,
+        sku: updated.sku,
+        name: updated.name,
+        unit: updated.unit,
+        hsnCode: updated.hsnCode,
+        costPricePaise: updated.costPricePaise,
+        sellingPricePaise: updated.sellingPricePaise,
+        reorderLevel: updated.reorderLevel,
+        isActive: updated.isActive,
       },
     });
 

@@ -63,6 +63,7 @@ const NAVIGATION_GROUPS: NavGroup[] = [
   {
     group: "System & Compliance",
     items: [
+      { name: "Activity & Audit Log", href: "/audit", icon: ShieldCheck, badge: "Locked" },
       { name: "Data Imports", href: "/imports", icon: UploadCloud },
       { name: "Settings & Audit", href: "/settings", icon: Settings },
     ],

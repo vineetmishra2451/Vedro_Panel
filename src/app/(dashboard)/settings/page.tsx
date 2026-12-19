@@ -11,6 +11,7 @@ import {
   Key,
   Lock,
 } from "lucide-react";
+import { AuditLogViewer } from "@/components/audit/audit-log-viewer";
 
 export default function SettingsAuditPage() {
   const [activeTab, setActiveTab] = useState<"company" | "users" | "tax" | "audit">("company");
@@ -230,15 +231,7 @@ export default function SettingsAuditPage() {
       )}
 
       {/* Tab 4: Audit Log */}
-      {activeTab === "audit" && (
-        <div className="bg-white border border-[#E8E2D5] rounded-xl p-8 shadow-xs text-center text-[#77736A]">
-          <ShieldCheck className="w-10 h-10 mx-auto mb-2.5 text-[#493020]" />
-          <h4 className="font-bold text-[#29271F] text-sm">Immutable Audit Log Active</h4>
-          <p className="text-xs text-[#77736A] max-w-md mx-auto mt-1 leading-relaxed">
-            Every user action, capital introduction, status transition, and database record write is cryptographically referenced and permanently stored. Audit history cannot be altered or removed from the application interface.
-          </p>
-        </div>
-      )}
+      {activeTab === "audit" && <AuditLogViewer />}
     </div>
   );
 }

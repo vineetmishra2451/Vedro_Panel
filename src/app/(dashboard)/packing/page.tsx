@@ -30,6 +30,7 @@ import {
 import { KpiCard } from "@/components/shared/kpi-card";
 import { MoneyDisplay } from "@/components/shared/money-display";
 import { formatINR } from "@/lib/format";
+import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
 export default function ProductionAndPackingPage() {
   const [activeTab, setActiveTab] = useState<"batches" | "boms" | "inventory">("batches");
@@ -345,12 +346,23 @@ export default function ProductionAndPackingPage() {
     }
   };
 
+  if (isLoading && batches.length === 0 && products.length === 0 && boms.length === 0) {
+    return (
+      <PageLoadingState
+        title="Loading production & packing..."
+        subtitle="Fetching repacking batches, BOM recipes, and bulk & packaging inventory"
+        cards={4}
+        rows={5}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center flex-wrap gap-2 mb-1">
             <span className="text-xs font-bold text-[#493020] uppercase tracking-wider">
               Production Operations
             </span>
@@ -358,6 +370,7 @@ export default function ProductionAndPackingPage() {
             <span className="text-xs text-[#77736A]">
               Bulk Materials → Packaging → Retail SKUs
             </span>
+            {isLoading && <SyncingIndicator label="Refreshing packing data..." />}
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#29271F]">
             Production & Packing

@@ -2,6 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { recordAuditLog } from "@/lib/audit";
 
 // Preconfigured partner and admin credentials
 const DEFAULT_USERS = [
@@ -143,6 +144,28 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         (session.user as any).companyId = token.companyId as string;
       }
       return session;
+    },
+  },
+  events: {
+    async signIn({ user }) {
+      await recordAuditLog({
+        userId: user?.id || null,
+        userName: user?.name || user?.email || "Unknown User",
+        userEmail: user?.email || null,
+        userRole: (user as any)?.role || null,
+        module: "AUTH",
+        action: "SIGN_IN",
+        entity: "Session",
+        entityId: user?.id || user?.email || "session",
+        summary: `${user?.name || user?.email || "User"} signed in to Vedro CRM Panel`,
+        after: {
+          name: user?.name || null,
+          email: user?.email || null,
+          role: (user as any)?.role || null,
+        },
+        method: "POST",
+        path: "/api/auth/callback/credentials",
+      });
     },
   },
 });

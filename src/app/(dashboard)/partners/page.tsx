@@ -21,6 +21,7 @@ import { MoneyDisplay } from "@/components/shared/money-display";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatINR, formatDate, rupeesToPaise } from "@/lib/format";
 import { getCachedData, setCachedData } from "@/lib/cache";
+import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
 interface CapitalEntry {
   id: string;
@@ -56,6 +57,8 @@ export default function PartnersPage() {
   });
 
   const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(true);
 
   // Immediately hydrate from cache, then fetch fresh entries from backend
   useEffect(() => {
@@ -67,10 +70,12 @@ export default function PartnersPage() {
     const cachedPartners = getCachedData<any>("partners");
     if (cachedPartners && Array.isArray(cachedPartners.entries)) {
       setEntries(cachedPartners.entries);
+      setLoading(false);
     }
 
     const loadPartners = async () => {
       try {
+        setSyncing(true);
         const res = await fetch("/api/partners");
         if (res.ok) {
           const data = await res.json();
@@ -81,6 +86,9 @@ export default function PartnersPage() {
         }
       } catch (err) {
         console.error("Failed to load partner capital entries:", err);
+      } finally {
+        setLoading(false);
+        setSyncing(false);
       }
     };
 
@@ -203,12 +211,23 @@ export default function PartnersPage() {
     return e.partnerName === selectedPartnerFilter;
   });
 
+  if (loading) {
+    return (
+      <PageLoadingState
+        title="Loading partner capital accounts..."
+        subtitle="Fetching founder contributions, reimbursements, and net balances"
+        cards={4}
+        rows={5}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center flex-wrap gap-2 mb-1">
             <span className="text-xs font-bold text-[#493020] uppercase tracking-wider">
               Capital & Contributor Ledger
             </span>
@@ -216,6 +235,7 @@ export default function PartnersPage() {
             <span className="text-xs text-[#77736A]">
               3 Partners (Vivek, Vineet, Varunesh)
             </span>
+            {syncing && <SyncingIndicator label="Syncing partner ledger..." />}
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#29271F]">
             Partner Capital Accounts

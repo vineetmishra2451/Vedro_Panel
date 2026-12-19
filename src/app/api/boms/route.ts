@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -117,6 +118,28 @@ export async function POST(req: Request) {
       include: {
         finishedProduct: true,
         lines: { include: { componentProduct: true } },
+      },
+    });
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "BOMS",
+      action: "CREATE",
+      entity: "BillOfMaterials",
+      entityId: newBom.id,
+      summary: `Created BOM "${newBom.name}" v${newBom.version} for ${newBom.finishedProduct.sku} (${newBom.lines.length} components)`,
+      after: {
+        id: newBom.id,
+        name: newBom.name,
+        version: newBom.version,
+        finishedSku: newBom.finishedProduct.sku,
+        components: newBom.lines.map((l) => ({
+          sku: l.componentProduct.sku,
+          quantity: l.quantity,
+          unit: l.unit,
+          isBulkMaterial: l.isBulkMaterial,
+        })),
       },
     });
 

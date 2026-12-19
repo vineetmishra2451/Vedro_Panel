@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -127,6 +128,27 @@ export async function POST(req: Request) {
         }
       })();
     }
+
+    await recordAuditLog({
+      req,
+      userName: trimmedName || "Public Customer",
+      userEmail: (customerEmail || "").trim() || null,
+      userRole: "CUSTOMER",
+      module: "FEEDBACK",
+      action: "SUBMIT",
+      entity: "CustomerFeedback",
+      entityId: feedback.id,
+      summary: `Customer feedback submitted by ${trimmedName || "Anonymous"} (Quality: ${overallQuality}, Repurchase: ${repurchaseRecommend})`,
+      after: {
+        id: feedback.id,
+        customerName: trimmedName || null,
+        customerPhone: trimmedPhone || null,
+        overallQuality,
+        aromaSatisfaction,
+        tasteFlavour,
+        repurchaseRecommend,
+      },
+    });
 
     const res = NextResponse.json({
       success: true,

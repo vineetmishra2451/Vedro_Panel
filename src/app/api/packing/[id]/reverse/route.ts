@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { reversePackingBatch } from "@/lib/packing-service";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 export async function POST(
   req: Request,
@@ -16,6 +17,23 @@ export async function POST(
 
     const reversedBy = session?.user?.name || "Operations Manager";
     const reversedBatch = await reversePackingBatch(id, reversedBy, reason);
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "PACKING",
+      action: "REVERSE",
+      entity: "PackingBatch",
+      entityId: reversedBatch.id,
+      summary: `Reversed Posted Packing Batch ${reversedBatch.batchNumber} — Reason: ${reason}`,
+      before: { status: "POSTED", batchNumber: reversedBatch.batchNumber },
+      after: {
+        id: reversedBatch.id,
+        batchNumber: reversedBatch.batchNumber,
+        status: reversedBatch.status,
+        reversalReason: reason,
+      },
+    });
 
     const res = NextResponse.json({
       success: true,

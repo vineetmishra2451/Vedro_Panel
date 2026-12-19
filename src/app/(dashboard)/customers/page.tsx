@@ -31,6 +31,7 @@ import { KpiCard } from "@/components/shared/kpi-card";
 import { MoneyDisplay } from "@/components/shared/money-display";
 import { formatDate, formatINR } from "@/lib/format";
 import { getCachedData, setCachedData } from "@/lib/cache";
+import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
 interface CustomerRecord {
   id: string;
@@ -63,6 +64,7 @@ export default function CustomersPage() {
     { id: "partner-varunesh", name: "Varunesh" },
   ]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Edit Customer State
@@ -243,6 +245,7 @@ export default function CustomersPage() {
     }
 
     try {
+      setSyncing(true);
       if (!cachedCustomers || cachedCustomers.length === 0) {
         setLoading(true);
       }
@@ -262,6 +265,7 @@ export default function CustomersPage() {
       console.error("Failed to load customers:", err);
     } finally {
       setLoading(false);
+      setSyncing(false);
     }
   };
 
@@ -363,12 +367,23 @@ export default function CustomersPage() {
   const repeatRate =
     customers.length > 0 ? Math.round((repeatCustomersCount / customers.length) * 100) : 0;
 
+  if (loading) {
+    return (
+      <PageLoadingState
+        title="Loading customer directory..."
+        subtitle="Fetching customer profiles, referral attribution, and spend metrics"
+        cards={4}
+        rows={6}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center flex-wrap gap-2 mb-1">
             <span className="text-xs font-bold text-[#493020] uppercase tracking-wider">
               Customer Directory
             </span>
@@ -376,6 +391,7 @@ export default function CustomersPage() {
             <span className="text-xs text-[#77736A]">
               Permission-Controlled PII & Referrals
             </span>
+            {syncing && <SyncingIndicator label="Syncing customers..." />}
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#29271F]">
             Customer Management

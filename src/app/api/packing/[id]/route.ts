@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { postPackingBatch } from "@/lib/packing-service";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 import { PackingBatchStatus } from "@prisma/client";
 
 export async function GET(
@@ -81,6 +82,22 @@ export async function PUT(
     if (body.action === "POST") {
       const postedBy = session?.user?.name || "Operations Manager";
       const postedBatch = await postPackingBatch(id, postedBy);
+      await recordAuditLog({
+        session,
+        req,
+        module: "PACKING",
+        action: "POST",
+        entity: "PackingBatch",
+        entityId: postedBatch.id,
+        summary: `Posted Packing Batch ${postedBatch.batchNumber} (${postedBatch.productFamily}) to inventory & accounting`,
+        before: { status: "DRAFT" },
+        after: {
+          id: postedBatch.id,
+          batchNumber: postedBatch.batchNumber,
+          status: postedBatch.status,
+          totalBatchCostPaise: postedBatch.totalBatchCostPaise,
+        },
+      });
       return withPerfHeaders(
         NextResponse.json({
           success: true,
@@ -95,7 +112,16 @@ export async function PUT(
     // Otherwise, handle draft updates
     const existing = await prisma.packingBatch.findUnique({
       where: { id },
-      select: { id: true, status: true, batchNumber: true },
+      select: {
+        id: true,
+        status: true,
+        batchNumber: true,
+        productFamily: true,
+        operatorName: true,
+        notes: true,
+        supplierBatchRef: true,
+        expiryDate: true,
+      },
     });
 
     if (!existing) {
@@ -125,6 +151,26 @@ export async function PUT(
       },
     });
 
+    await recordAuditLog({
+      session,
+      req,
+      module: "PACKING",
+      action: "UPDATE",
+      entity: "PackingBatch",
+      entityId: updated.id,
+      summary: `Updated Draft Packing Batch ${existing.batchNumber}`,
+      before: existing,
+      after: {
+        id: updated.id,
+        batchNumber: updated.batchNumber,
+        productFamily: updated.productFamily,
+        operatorName: updated.operatorName,
+        notes: updated.notes,
+        supplierBatchRef: updated.supplierBatchRef,
+        expiryDate: updated.expiryDate,
+      },
+    });
+
     return withPerfHeaders(NextResponse.json({ success: true, batch: updated }), perf, 200);
   } catch (error: any) {
     console.error("Error updating packing batch:", error);
@@ -142,10 +188,17 @@ export async function DELETE(
 ) {
   const perf = startPerf("DELETE_PACKING_BATCH", req);
   try {
+    const session = await auth();
     const { id } = await params;
     const existing = await prisma.packingBatch.findUnique({
       where: { id },
-      select: { id: true, status: true, batchNumber: true },
+      select: {
+        id: true,
+        status: true,
+        batchNumber: true,
+        productFamily: true,
+        totalBatchCostPaise: true,
+      },
     });
 
     if (!existing) {
@@ -166,6 +219,18 @@ export async function DELETE(
 
     // Delete draft batch and its child inputs/outputs
     await prisma.packingBatch.delete({ where: { id } });
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "PACKING",
+      action: "DELETE",
+      entity: "PackingBatch",
+      entityId: existing.id,
+      summary: `Deleted Draft Packing Batch ${existing.batchNumber} (${existing.productFamily})`,
+      before: existing,
+      after: null,
+    });
 
     return withPerfHeaders(
       NextResponse.json({ success: true, message: `Draft batch ${existing.batchNumber} deleted.` }),

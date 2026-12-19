@@ -9,6 +9,7 @@ import {
   setAccountInCache,
 } from "@/lib/static-cache";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -375,6 +376,23 @@ export async function POST(req: Request) {
         })
       );
 
+      await recordAuditLog({
+        session,
+        req,
+        module: "FINANCE",
+        action: "CREATE",
+        entity: "JournalTransaction",
+        entityId: transaction.id,
+        summary: `Posted Manual Double-Entry Journal ${reference}: ${description}`,
+        after: {
+          id: transaction.id,
+          reference,
+          description,
+          date: txDate.toISOString().split("T")[0],
+          linesCount: lineCreates.length,
+        },
+      });
+
       return withPerfHeaders(
         NextResponse.json({
           success: true,
@@ -604,6 +622,29 @@ export async function POST(req: Request) {
           };
         })
       );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "FINANCE",
+      action: "CREATE",
+      entity: "ExpenseTransaction",
+      entityId: transaction.id,
+      summary: `Recorded Expense ${reference} of ₹${(amountPaise / 100).toLocaleString("en-IN")} (${finalNarration})`,
+      after: {
+        transactionId: transaction.id,
+        reference,
+        amountPaise,
+        expenseType,
+        debitAccountCode,
+        creditAccountCode,
+        supplierName: supplierName || null,
+        paidByPartner: paidByPartner || null,
+        sku: sku || null,
+        quantity: qty,
+        narration: finalNarration,
+      },
+    });
 
     const res = NextResponse.json({
       success: true,

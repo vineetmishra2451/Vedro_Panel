@@ -25,6 +25,7 @@ import {
 import { MoneyDisplay } from "@/components/shared/money-display";
 import { formatINR, formatDate, rupeesToPaise } from "@/lib/format";
 import { getCachedData, setCachedData, clearCachedData } from "@/lib/cache";
+import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
 interface ProductRecord {
   id: string;
@@ -220,23 +221,32 @@ export default function ProductsPage() {
 
   const [products, setProducts] = useState<ProductRecord[]>(INITIAL_VEDRO_PRODUCTS);
   const [movements, setMovements] = useState<StockMovementRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(true);
 
   // Hydrate immediately from cache, then fetch fresh data from API
   useEffect(() => {
     const cached = getCachedData<any>("products");
+    let hydratedFromCache = false;
     if (cached) {
       if (Array.isArray(cached.products) && cached.products.length > 0) {
         setProducts(cached.products);
+        hydratedFromCache = true;
       } else if (Array.isArray(cached) && cached.length > 0) {
         setProducts(cached);
+        hydratedFromCache = true;
       }
       if (Array.isArray(cached.movements) && cached.movements.length > 0) {
         setMovements(cached.movements);
       }
     }
+    if (hydratedFromCache) {
+      setLoading(false);
+    }
 
     const loadProducts = async () => {
       try {
+        setSyncing(true);
         const res = await fetch("/api/products");
         if (res.ok) {
           const data = await res.json();
@@ -250,6 +260,9 @@ export default function ProductsPage() {
         }
       } catch (err) {
         console.error("Failed to load products from API:", err);
+      } finally {
+        setLoading(false);
+        setSyncing(false);
       }
     };
 
@@ -385,6 +398,20 @@ export default function ProductsPage() {
       setSelectedDrawerProduct(updatedProduct);
     }
 
+    // Persist SKU edit to backend (also writes immutable audit log)
+    fetch("/api/products", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: editingProduct.id,
+        sku: normalizedNewSku,
+        name: editFormData.name.trim(),
+        costRupees: cost,
+        sellingRupees: selling,
+        reorderLevel: reorder,
+      }),
+    }).catch((err) => console.error("Failed to persist product update:", err));
+
     setIsEditModalOpen(false);
     setSuccessMessage(`Product SKU "${updatedProduct.sku}" updated successfully!`);
     setTimeout(() => setSuccessMessage(""), 5000);
@@ -497,6 +524,25 @@ export default function ProductsPage() {
       totalInventoryValuePaise: updatedProductsList.reduce((sum, p) => sum + p.availableStock * p.costPricePaise, 0),
       totalUnitsInStock: updatedProductsList.reduce((sum, p) => sum + p.availableStock, 0),
     });
+
+    // Persist new product SKU to backend (also writes immutable audit log)
+    fetch("/api/products", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sku: newProduct.sku,
+        name: newProduct.name,
+        category: newProduct.category,
+        unit: newProduct.unit,
+        hsnCode: newProduct.hsnCode,
+        gstRate: newProduct.gstRate,
+        costRupees: cost,
+        sellingRupees: selling,
+        reorderLevel: reorder,
+        initialStock: Math.max(0, initialQty),
+        notes: formData.notes,
+      }),
+    }).catch((err) => console.error("Failed to persist new product:", err));
 
     setFormData({
       sku: "",
@@ -624,19 +670,31 @@ export default function ProductsPage() {
     setTimeout(() => setSuccessMessage(""), 6000);
   };
 
+  if (loading) {
+    return (
+      <PageLoadingState
+        title="Loading inventory & catalog..."
+        subtitle="Fetching finished SKUs, bulk materials, packaging components, and stock movements"
+        cards={3}
+        rows={6}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center flex-wrap gap-2 mb-1">
             <span className="text-xs font-bold text-[#493020] uppercase tracking-wider">
               Inventory & Costing
             </span>
             <span className="text-[#77736A] text-xs">•</span>
             <span className="text-xs text-[#77736A]">
-              3 Core Product Lines • 10 Active SKUs
+              3 Core Product Lines • {products.length} Active SKUs
             </span>
+            {syncing && <SyncingIndicator label="Syncing stock levels..." />}
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#493020]">
             Products & Inventory Catalog

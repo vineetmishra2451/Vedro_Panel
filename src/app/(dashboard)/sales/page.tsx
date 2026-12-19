@@ -22,6 +22,7 @@ import { MoneyDisplay } from "@/components/shared/money-display";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatINR, formatDate, rupeesToPaise } from "@/lib/format";
 import { getCachedData, setCachedData } from "@/lib/cache";
+import { PageLoadingState, SyncingIndicator } from "@/components/shared/loading-states";
 
 interface OrderRecord {
   id: string;
@@ -90,6 +91,7 @@ export default function SalesOrdersPage() {
     { id: "partner-varunesh", name: "Varunesh" },
   ]);
   const [loadingOrders, setLoadingOrders] = useState(true);
+  const [syncingOrders, setSyncingOrders] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Edit state
@@ -170,6 +172,7 @@ export default function SalesOrdersPage() {
     }
 
     try {
+      setSyncingOrders(true);
       if (!cachedOrders || cachedOrders.length === 0) {
         setLoadingOrders(true);
       }
@@ -210,6 +213,7 @@ export default function SalesOrdersPage() {
       console.error("Failed to load orders, products, or customers from database:", err);
     } finally {
       setLoadingOrders(false);
+      setSyncingOrders(false);
     }
   };
 
@@ -555,12 +559,23 @@ export default function SalesOrdersPage() {
     }
   };
 
+  if (loadingOrders) {
+    return (
+      <PageLoadingState
+        title="Loading sales & orders..."
+        subtitle="Fetching customer orders, live SKU stock levels, and revenue totals"
+        cards={4}
+        rows={6}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 vedro-fade-in">
       {/* 1. Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center flex-wrap gap-2 mb-1">
             <span className="text-xs font-bold text-[#493020] uppercase tracking-wider">
               Omnichannel Commerce
             </span>
@@ -572,6 +587,7 @@ export default function SalesOrdersPage() {
               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
               Live Inventory Stock Matched
             </span>
+            {syncingOrders && <SyncingIndicator label="Syncing orders..." />}
           </div>
           <h2 className="text-2xl font-bold tracking-tight text-[#29271F]">
             Sales & Orders

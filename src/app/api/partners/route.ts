@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { PartnerTxnType } from "@prisma/client";
 import { isPartnersEnsured, setPartnersEnsured } from "@/lib/static-cache";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
 
@@ -227,6 +228,27 @@ export async function POST(req: Request) {
         },
       })
     );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "PARTNERS",
+      action: "CREATE",
+      entity: "PartnerCapital",
+      entityId: entry.id,
+      summary: `Recorded ${entry.type} of ₹${(Math.abs(entry.amountPaise) / 100).toLocaleString("en-IN")} for Partner ${partner.name} (Ref: ${entry.reference})`,
+      after: {
+        id: entry.id,
+        partnerName: partner.name,
+        type: entry.type,
+        amountPaise: entry.amountPaise,
+        reason: entry.reason,
+        paymentMethod,
+        reference: entry.reference,
+        notes: notes || null,
+        date: entry.date.toISOString().split("T")[0],
+      },
+    });
 
     const res = NextResponse.json({
       success: true,

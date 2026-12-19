@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { createPackingBatch, CreatePackingBatchPayload } from "@/lib/packing-service";
 import { startPerf, withPerfHeaders } from "@/lib/perf";
+import { recordAuditLog } from "@/lib/audit";
 import { PackingBatchStatus } from "@prisma/client";
 
 const DEFAULT_COMPANY_ID = "vedro-company-main";
@@ -140,6 +141,26 @@ export async function POST(req: Request) {
     const batch = await perf.step("create_batch", () =>
       createPackingBatch(body, createdBy)
     );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "PACKING",
+      action: body.postImmediately ? "POST" : "CREATE",
+      entity: "PackingBatch",
+      entityId: batch.id,
+      summary: `${body.postImmediately ? "Created & posted" : "Created draft"} Packing Batch ${batch.batchNumber} (${batch.productFamily}) — Total cost ₹${(batch.totalBatchCostPaise / 100).toLocaleString("en-IN")}`,
+      after: {
+        id: batch.id,
+        batchNumber: batch.batchNumber,
+        status: batch.status,
+        productFamily: batch.productFamily,
+        totalBatchCostPaise: batch.totalBatchCostPaise,
+        bulkMaterialCostPaise: batch.bulkMaterialCostPaise,
+        packagingCostPaise: batch.packagingCostPaise,
+        laborCostPaise: batch.laborCostPaise,
+      },
+    });
 
     const res = NextResponse.json({
       success: true,
