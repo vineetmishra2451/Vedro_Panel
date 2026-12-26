@@ -669,3 +669,359 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export async function PUT(req: Request) {
+  const perf = startPerf("PUT_EXPENSE", req);
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return withPerfHeaders(
+        NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+        perf,
+        401
+      );
+    }
+
+    const body = await req.json();
+    const { id, date, reference, narration, lines } = body;
+
+    if (!id) {
+      return withPerfHeaders(
+        NextResponse.json({ error: "Transaction ID is required" }, { status: 400 }),
+        perf,
+        400
+      );
+    }
+
+    if (!Array.isArray(lines) || lines.length < 2) {
+      return withPerfHeaders(
+        NextResponse.json(
+          { error: "At least two balanced debit/credit lines are required" },
+          { status: 400 }
+        ),
+        perf,
+        400
+      );
+    }
+
+    const existing = await prisma.transaction.findUnique({
+      where: { id },
+      include: {
+        lines: {
+          include: {
+            account: { select: { code: true, name: true, type: true } },
+          },
+        },
+      },
+    });
+
+    if (!existing) {
+      return withPerfHeaders(
+        NextResponse.json({ error: "Transaction not found" }, { status: 404 }),
+        perf,
+        404
+      );
+    }
+
+    let totalDebits = 0;
+    let totalCredits = 0;
+    const preparedLines: {
+      accountId: string;
+      accountCode: string;
+      accountName: string;
+      type: LineType;
+      amountPaise: number;
+      description: string;
+    }[] = [];
+
+    for (const l of lines) {
+      const paise =
+        l.amountPaise !== undefined
+          ? Math.round(Number(l.amountPaise))
+          : Math.round((parseFloat(l.amountRupees) || 0) * 100);
+      if (isNaN(paise) || paise <= 0) {
+        return withPerfHeaders(
+          NextResponse.json(
+            { error: "All journal lines must have an amount greater than ₹0" },
+            { status: 400 }
+          ),
+          perf,
+          400
+        );
+      }
+
+      const lineType = l.type === "CREDIT" ? LineType.CREDIT : LineType.DEBIT;
+      if (lineType === LineType.DEBIT) totalDebits += paise;
+      else totalCredits += paise;
+
+      const acc = await ensureAccount(String(l.accountCode || "5600"));
+      preparedLines.push({
+        accountId: acc.id,
+        accountCode: acc.code,
+        accountName: acc.name,
+        type: lineType,
+        amountPaise: paise,
+        description: (l.memo || narration || existing.description || "").trim(),
+      });
+    }
+
+    if (Math.abs(totalDebits - totalCredits) > 1) {
+      return withPerfHeaders(
+        NextResponse.json(
+          {
+            error: `Unbalanced journal: Debits (₹${(totalDebits / 100).toFixed(
+              2
+            )}) must equal Credits (₹${(totalCredits / 100).toFixed(2)})`,
+          },
+          { status: 400 }
+        ),
+        perf,
+        400
+      );
+    }
+
+    const updatedDate = date ? new Date(date) : existing.date;
+    const updatedRef = (reference || existing.reference || "").trim();
+    const updatedDesc = (narration || existing.description || "").trim();
+
+    const updated = await perf.step("tx_update_journal", () =>
+      prisma.$transaction(async (tx) => {
+        await tx.transactionLine.deleteMany({ where: { transactionId: id } });
+
+        const txn = await tx.transaction.update({
+          where: { id },
+          data: {
+            date: updatedDate,
+            reference: updatedRef || null,
+            description: updatedDesc,
+            lines: {
+              create: preparedLines.map((l) => ({
+                accountId: l.accountId,
+                type: l.type,
+                amountPaise: l.amountPaise,
+                description: l.description,
+              })),
+            },
+          },
+          include: {
+            lines: {
+              include: {
+                account: { select: { code: true, name: true, type: true } },
+              },
+            },
+          },
+        });
+
+        // Keep linked PartnerCapital record in sync if one existed with the same reference
+        if (existing.reference) {
+          const partnerLine = preparedLines.find((l) =>
+            ["3010", "3020", "3030"].includes(l.accountCode)
+          );
+          if (partnerLine) {
+            const signedAmount =
+              partnerLine.type === LineType.CREDIT
+                ? partnerLine.amountPaise
+                : -partnerLine.amountPaise;
+            await tx.partnerCapital.updateMany({
+              where: {
+                companyId: DEFAULT_COMPANY_ID,
+                reference: existing.reference,
+              },
+              data: {
+                date: updatedDate,
+                reference: updatedRef || existing.reference,
+                amountPaise: signedAmount,
+                reason: updatedDesc,
+              },
+            });
+          }
+        }
+
+        return txn;
+      })
+    );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "FINANCE",
+      action: "UPDATE",
+      entity: "JournalTransaction",
+      entityId: updated.id,
+      summary: `Edited finance record ${updated.reference || updated.id} (₹${(
+        totalDebits / 100
+      ).toLocaleString("en-IN")}) — ${updated.description}`,
+      before: {
+        id: existing.id,
+        date: existing.date.toISOString().split("T")[0],
+        reference: existing.reference,
+        description: existing.description,
+        lines: existing.lines.map((l) => ({
+          accountCode: l.account.code,
+          accountName: l.account.name,
+          type: l.type,
+          amountPaise: l.amountPaise,
+        })),
+      },
+      after: {
+        id: updated.id,
+        date: updated.date.toISOString().split("T")[0],
+        reference: updated.reference,
+        description: updated.description,
+        lines: updated.lines.map((l) => ({
+          accountCode: l.account.code,
+          accountName: l.account.name,
+          type: l.type,
+          amountPaise: l.amountPaise,
+        })),
+      },
+    });
+
+    return withPerfHeaders(
+      NextResponse.json({
+        success: true,
+        transaction: updated,
+        message: `Finance record ${updated.reference || updated.id} updated.`,
+      }),
+      perf,
+      200
+    );
+  } catch (error) {
+    console.error("Error updating finance record:", error);
+    return withPerfHeaders(
+      NextResponse.json({ error: "Failed to update finance record" }, { status: 500 }),
+      perf,
+      500
+    );
+  }
+}
+
+export async function DELETE(req: Request) {
+  const perf = startPerf("DELETE_EXPENSE", req);
+  try {
+    const session = await auth();
+    if (!session?.user) {
+      return withPerfHeaders(
+        NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+        perf,
+        401
+      );
+    }
+
+    const { searchParams } = new URL(req.url);
+    let id = searchParams.get("id");
+    if (!id) {
+      const body = await req.json().catch(() => ({}));
+      id = body?.id;
+    }
+
+    if (!id) {
+      return withPerfHeaders(
+        NextResponse.json({ error: "Transaction ID is required" }, { status: 400 }),
+        perf,
+        400
+      );
+    }
+
+    const existing = await prisma.transaction.findUnique({
+      where: { id },
+      include: {
+        lines: {
+          include: {
+            account: { select: { code: true, name: true } },
+          },
+        },
+      },
+    });
+
+    if (!existing) {
+      return withPerfHeaders(
+        NextResponse.json({ error: "Transaction not found" }, { status: 404 }),
+        perf,
+        404
+      );
+    }
+
+    const totalDebits = existing.lines
+      .filter((l) => l.type === LineType.DEBIT)
+      .reduce((sum, l) => sum + l.amountPaise, 0);
+
+    const cleanup = await perf.step("tx_delete_journal", () =>
+      prisma.$transaction(async (tx) => {
+        let removedCapital = 0;
+        let removedMovements = 0;
+
+        if (existing.reference) {
+          const capDel = await tx.partnerCapital.deleteMany({
+            where: {
+              companyId: DEFAULT_COMPANY_ID,
+              reference: existing.reference,
+            },
+          });
+          removedCapital = capDel.count;
+
+          // Only remove purchase stock movements directly created by this expense voucher (not orders/packing batches)
+          const movDel = await tx.inventoryMovement.deleteMany({
+            where: {
+              companyId: DEFAULT_COMPANY_ID,
+              reference: existing.reference,
+              type: MovementType.PURCHASE,
+              orderId: null,
+              packingBatchId: null,
+            },
+          });
+          removedMovements = movDel.count;
+        }
+
+        await tx.transactionLine.deleteMany({ where: { transactionId: id } });
+        await tx.transaction.delete({ where: { id } });
+
+        return { removedCapital, removedMovements };
+      })
+    );
+
+    await recordAuditLog({
+      session,
+      req,
+      module: "FINANCE",
+      action: "DELETE",
+      entity: "JournalTransaction",
+      entityId: existing.id,
+      summary: `Deleted finance record ${existing.reference || existing.id} (₹${(
+        totalDebits / 100
+      ).toLocaleString("en-IN")}) — ${existing.description}`,
+      before: {
+        id: existing.id,
+        date: existing.date.toISOString().split("T")[0],
+        reference: existing.reference,
+        description: existing.description,
+        totalPaise: totalDebits,
+        lines: existing.lines.map((l) => ({
+          accountCode: l.account.code,
+          accountName: l.account.name,
+          type: l.type,
+          amountPaise: l.amountPaise,
+        })),
+        cleanedUpLinked: cleanup,
+      },
+      after: null,
+    });
+
+    return withPerfHeaders(
+      NextResponse.json({
+        success: true,
+        message: `Deleted finance record ${existing.reference || existing.id}.`,
+        cleanedUp: cleanup,
+      }),
+      perf,
+      200
+    );
+  } catch (error) {
+    console.error("Error deleting finance record:", error);
+    return withPerfHeaders(
+      NextResponse.json({ error: "Failed to delete finance record" }, { status: 500 }),
+      perf,
+      500
+    );
+  }
+}

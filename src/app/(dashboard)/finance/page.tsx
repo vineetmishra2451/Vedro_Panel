@@ -16,6 +16,8 @@ import {
   Receipt,
   Scale,
   Trash2,
+  Pencil,
+  AlertTriangle,
   HelpCircle,
   Building,
   CreditCard,
@@ -128,6 +130,32 @@ export default function FinancePage() {
     reference: "",
     description: "",
   });
+
+  // Edit / Delete Finance Record state
+  const [editingRecord, setEditingRecord] = useState<{
+    id: string;
+    date: string;
+    reference: string;
+    narration: string;
+    lines: {
+      id: string;
+      accountCode: string;
+      type: "DEBIT" | "CREDIT";
+      amountRupees: string;
+      memo: string;
+    }[];
+  } | null>(null);
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState("");
+
+  const [deletingRecord, setDeletingRecord] = useState<{
+    id: string;
+    reference: string;
+    narration: string;
+    totalPaise: number;
+  } | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+
   const [availableProducts, setAvailableProducts] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedJournalDrawer, setSelectedJournalDrawer] = useState<JournalRecord | null>(null);
@@ -279,6 +307,144 @@ export default function FinancePage() {
       setBankFormError("Network error while saving bank entry.");
     } finally {
       setBankSubmitting(false);
+    }
+  };
+
+  const openEditJournal = (j: JournalRecord) => {
+    setEditError("");
+    setEditingRecord({
+      id: j.id,
+      date: j.date,
+      reference: j.reference,
+      narration: j.narration,
+      lines: j.lines.map((l, idx) => ({
+        id: `edit-line-${idx}-${Date.now()}`,
+        accountCode: l.accountCode,
+        type: l.type,
+        amountRupees: (l.amountPaise / 100).toFixed(2),
+        memo: l.memo || "",
+      })),
+    });
+  };
+
+  const openEditFromBankEntry = (entry: BankLedgerEntry) => {
+    const matched = journals.find((j) => j.id === entry.transactionId);
+    if (matched) {
+      openEditJournal(matched);
+      return;
+    }
+    setEditError("");
+    const amtStr = (entry.amountPaise / 100).toFixed(2);
+    setEditingRecord({
+      id: entry.transactionId,
+      date: entry.date,
+      reference: entry.reference,
+      narration: entry.description,
+      lines: [
+        {
+          id: `edit-bank-1-${Date.now()}`,
+          accountCode: "1000",
+          type: entry.direction === "INFLOW" ? "DEBIT" : "CREDIT",
+          amountRupees: amtStr,
+          memo: entry.description,
+        },
+        {
+          id: `edit-bank-2-${Date.now()}`,
+          accountCode: entry.contraAccountCode || (entry.direction === "INFLOW" ? "3000" : "5600"),
+          type: entry.direction === "INFLOW" ? "CREDIT" : "DEBIT",
+          amountRupees: amtStr,
+          memo: entry.description,
+        },
+      ],
+    });
+  };
+
+  const handleEditRecordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecord) return;
+    setEditError("");
+
+    const totalDebit = editingRecord.lines
+      .filter((l) => l.type === "DEBIT")
+      .reduce((s, l) => s + (parseFloat(l.amountRupees) || 0), 0);
+    const totalCredit = editingRecord.lines
+      .filter((l) => l.type === "CREDIT")
+      .reduce((s, l) => s + (parseFloat(l.amountRupees) || 0), 0);
+
+    if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) > 0.01) {
+      setEditError(
+        `Debits (₹${totalDebit.toFixed(2)}) must equal Credits (₹${totalCredit.toFixed(2)}).`
+      );
+      return;
+    }
+
+    setEditSubmitting(true);
+    try {
+      const res = await fetch("/api/expenses", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingRecord.id,
+          date: editingRecord.date,
+          reference: editingRecord.reference,
+          narration: editingRecord.narration,
+          lines: editingRecord.lines.map((l) => ({
+            accountCode: l.accountCode,
+            type: l.type,
+            amountRupees: parseFloat(l.amountRupees) || 0,
+            memo: l.memo,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setEditError(data.error || "Failed to update finance record.");
+        return;
+      }
+
+      clearCachedData("expenses");
+      clearCachedData("partners");
+      await refreshBankAndLedger();
+      if (selectedJournalDrawer?.id === editingRecord.id) {
+        setSelectedJournalDrawer(null);
+      }
+      setEditingRecord(null);
+      setSuccessMessage(data.message || "Finance record updated.");
+      setTimeout(() => setSuccessMessage(""), 5000);
+    } catch {
+      setEditError("Network error while updating finance record.");
+    } finally {
+      setEditSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingRecord) return;
+    setDeleteSubmitting(true);
+    try {
+      const res = await fetch(`/api/expenses?id=${encodeURIComponent(deletingRecord.id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Failed to delete finance record.");
+        return;
+      }
+
+      clearCachedData("expenses");
+      clearCachedData("partners");
+      clearCachedData("products");
+      await refreshBankAndLedger();
+      if (selectedJournalDrawer?.id === deletingRecord.id) {
+        setSelectedJournalDrawer(null);
+      }
+      setDeletingRecord(null);
+      setSuccessMessage(data.message || "Finance record deleted.");
+      setTimeout(() => setSuccessMessage(""), 5000);
+    } catch {
+      alert("Network error while deleting finance record.");
+    } finally {
+      setDeleteSubmitting(false);
     }
   };
 
@@ -1091,12 +1257,38 @@ export default function FinancePage() {
                           </span>
                         </td>
                         <td className="px-5 py-3 text-center">
-                          <button
-                            onClick={() => setSelectedJournalDrawer(j)}
-                            className="text-[11px] font-semibold text-[#493020] hover:underline"
-                          >
-                            View
-                          </button>
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedJournalDrawer(j)}
+                              className="px-2 py-1 text-[11px] font-semibold text-[#493020] hover:bg-[#F2EBD8]/70 rounded transition-colors"
+                            >
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditJournal(j)}
+                              className="p-1 text-[#77736A] hover:text-[#493020] hover:bg-[#F2EBD8]/80 rounded transition-colors"
+                              title="Edit Record"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeletingRecord({
+                                  id: j.id,
+                                  reference: j.reference,
+                                  narration: j.narration,
+                                  totalPaise: j.totalPaise,
+                                })
+                              }
+                              className="p-1 text-[#77736A] hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
+                              title="Delete Record"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1194,6 +1386,7 @@ export default function FinancePage() {
                       <th className="px-4 py-3 text-right">Withdrawal (Out)</th>
                       <th className="px-4 py-3 text-right">Running Balance</th>
                       <th className="px-4 py-3">By</th>
+                      <th className="px-4 py-3 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E8E2D5] text-[#29271F]">
@@ -1230,6 +1423,33 @@ export default function FinancePage() {
                         </td>
                         <td className="px-4 py-3 text-[11px] text-[#77736A] whitespace-nowrap">
                           {entry.createdBy}
+                        </td>
+                        <td className="px-4 py-3 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditFromBankEntry(entry)}
+                              className="p-1 text-[#77736A] hover:text-[#493020] hover:bg-[#F2EBD8]/80 rounded transition-colors"
+                              title="Edit Bank Entry"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeletingRecord({
+                                  id: entry.transactionId,
+                                  reference: entry.reference,
+                                  narration: entry.description,
+                                  totalPaise: entry.amountPaise,
+                                })
+                              }
+                              className="p-1 text-[#77736A] hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
+                              title="Delete Bank Entry"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -2114,24 +2334,326 @@ export default function FinancePage() {
                   </div>
                 </div>
 
-                <div className="p-3 bg-white border border-[#E8E2D5] rounded-lg text-[11px] text-[#77736A] space-y-1">
-                  <div className="flex items-center gap-1.5 font-semibold text-[#29271F]">
-                    <FileCheck2 className="w-3.5 h-3.5 text-[#493020]" />
-                    <span>Immutable Ledger Lock</span>
-                  </div>
-                  <p>
-                    Recorded by {selectedJournalDrawer.createdBy}. Double-entry compliance verified. Cannot be modified or deleted without a reversal journal.
-                  </p>
+                <div className="text-[11px] text-[#77736A]">
+                  Recorded by <strong className="text-[#493020]">{selectedJournalDrawer.createdBy}</strong>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 border-t border-[#E8E2D5] bg-[#FCFAF3] flex justify-end">
+            <div className="p-4 border-t border-[#E8E2D5] bg-[#FCFAF3] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openEditJournal(selectedJournalDrawer)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#493020] bg-[#F2EBD8] hover:bg-[#E8DFC7] rounded-lg border border-[#E8E2D5]"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDeletingRecord({
+                      id: selectedJournalDrawer.id,
+                      reference: selectedJournalDrawer.reference,
+                      narration: selectedJournalDrawer.narration,
+                      totalPaise: selectedJournalDrawer.totalPaise,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg border border-rose-200"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </div>
               <button
                 onClick={() => setSelectedJournalDrawer(null)}
                 className="px-4 py-2 text-xs font-semibold text-[#29271F] bg-white border border-[#E8E2D5] hover:bg-gray-50 rounded-lg shadow-xs"
               >
-                Close Drawer
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Finance Record Modal */}
+      {editingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#493020]/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-[#E8E2D5] max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E8E2D5]">
+              <div>
+                <h3 className="text-sm font-bold text-[#493020]">
+                  Edit Finance Record — {editingRecord.reference}
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  Update date, narration, accounts, or amounts (debits must equal credits)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="p-1 text-[#77736A] hover:text-[#29271F]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleEditRecordSubmit} className="space-y-4 mt-4 text-xs">
+              {editError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {editError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                    Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editingRecord.date}
+                    onChange={(e) =>
+                      setEditingRecord({ ...editingRecord, date: e.target.value })
+                    }
+                    className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 text-[#29271F]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                    Reference *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editingRecord.reference}
+                    onChange={(e) =>
+                      setEditingRecord({ ...editingRecord, reference: e.target.value })
+                    }
+                    className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 font-mono font-bold text-[#493020]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#77736A] uppercase mb-1">
+                  Description / Narration *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingRecord.narration}
+                  onChange={(e) =>
+                    setEditingRecord({ ...editingRecord, narration: e.target.value })
+                  }
+                  className="w-full bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl px-3 py-2 text-[#29271F]"
+                />
+              </div>
+
+              {/* Lines */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#77736A] uppercase">
+                    Ledger Lines
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingRecord({
+                        ...editingRecord,
+                        lines: [
+                          ...editingRecord.lines,
+                          {
+                            id: `edit-line-${Date.now()}`,
+                            accountCode: "5600",
+                            type: "DEBIT",
+                            amountRupees: "",
+                            memo: "",
+                          },
+                        ],
+                      })
+                    }
+                    className="text-[11px] font-bold text-[#493020] hover:underline"
+                  >
+                    + Add Line
+                  </button>
+                </div>
+
+                {editingRecord.lines.map((line, idx) => (
+                  <div
+                    key={line.id}
+                    className="grid grid-cols-12 gap-2 items-center bg-[#FCFAF3] p-2.5 rounded-xl border border-[#E8E2D5]"
+                  >
+                    <select
+                      value={line.accountCode}
+                      onChange={(e) => {
+                        const next = [...editingRecord.lines];
+                        next[idx] = { ...line, accountCode: e.target.value };
+                        setEditingRecord({ ...editingRecord, lines: next });
+                      }}
+                      className="col-span-5 bg-white border border-[#E8E2D5] rounded-lg px-2 py-1.5 font-semibold text-[#493020]"
+                    >
+                      {accounts.map((acc) => (
+                        <option key={acc.code} value={acc.code}>
+                          {acc.code} — {acc.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={line.type}
+                      onChange={(e) => {
+                        const next = [...editingRecord.lines];
+                        next[idx] = {
+                          ...line,
+                          type: e.target.value as "DEBIT" | "CREDIT",
+                        };
+                        setEditingRecord({ ...editingRecord, lines: next });
+                      }}
+                      className="col-span-3 bg-white border border-[#E8E2D5] rounded-lg px-2 py-1.5 font-bold"
+                    >
+                      <option value="DEBIT">DEBIT</option>
+                      <option value="CREDIT">CREDIT</option>
+                    </select>
+
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={line.amountRupees}
+                      onChange={(e) => {
+                        const next = [...editingRecord.lines];
+                        const val = e.target.value;
+                        next[idx] = { ...line, amountRupees: val };
+                        // Convenience: for standard 2-line entries, keep the opposite line's amount synced automatically
+                        if (next.length === 2) {
+                          const otherIdx = idx === 0 ? 1 : 0;
+                          next[otherIdx] = { ...next[otherIdx], amountRupees: val };
+                        }
+                        setEditingRecord({ ...editingRecord, lines: next });
+                      }}
+                      className="col-span-3 bg-white border border-[#E8E2D5] rounded-lg px-2 py-1.5 font-mono font-bold text-right"
+                    />
+
+                    <div className="col-span-1 text-center">
+                      {editingRecord.lines.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingRecord({
+                              ...editingRecord,
+                              lines: editingRecord.lines.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {/* Balance check indicator */}
+                {(() => {
+                  const dr = editingRecord.lines
+                    .filter((l) => l.type === "DEBIT")
+                    .reduce((s, l) => s + (parseFloat(l.amountRupees) || 0), 0);
+                  const cr = editingRecord.lines
+                    .filter((l) => l.type === "CREDIT")
+                    .reduce((s, l) => s + (parseFloat(l.amountRupees) || 0), 0);
+                  const balanced = dr > 0 && Math.abs(dr - cr) < 0.01;
+                  return (
+                    <div
+                      className={`px-3 py-2 rounded-xl text-[11px] font-mono flex items-center justify-between border ${
+                        balanced
+                          ? "bg-[#EAF4EE] text-[#28764A] border-[#BCDDCB]"
+                          : "bg-rose-50 text-rose-700 border-rose-200"
+                      }`}
+                    >
+                      <span>
+                        Debits: ₹{dr.toFixed(2)} | Credits: ₹{cr.toFixed(2)}
+                      </span>
+                      <span className="font-bold">
+                        {balanced ? "Balanced ✓" : "Out of balance"}
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E8E2D5]">
+                <button
+                  type="button"
+                  onClick={() => setEditingRecord(null)}
+                  className="px-3.5 py-2 text-xs font-semibold text-[#77736A] hover:text-[#29271F]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSubmitting}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[#493020] bg-[#E4BF22] hover:bg-[#cfac18] rounded-xl disabled:opacity-50"
+                >
+                  {editSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editSubmitting ? "Saving..." : "Save Changes"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Finance Record Confirmation Modal */}
+      {deletingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#493020]/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-[#E8E2D5]">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-9 h-9 rounded-full bg-rose-100 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-700" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#29271F]">
+                  Delete Finance Record?
+                </h3>
+                <p className="text-[11px] text-[#77736A]">
+                  This will remove the entry and recalculate account balances
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-[#FCFAF3] border border-[#E8E2D5] rounded-xl p-3 text-xs space-y-1 mb-4">
+              <div className="flex items-center justify-between">
+                <span className="font-mono font-bold text-[#493020]">
+                  {deletingRecord.reference}
+                </span>
+                <span className="font-mono font-bold text-[#493020]">
+                  <MoneyDisplay paise={deletingRecord.totalPaise} />
+                </span>
+              </div>
+              <p className="text-[#77736A] text-[11px]">{deletingRecord.narration}</p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E8E2D5]">
+              <button
+                type="button"
+                onClick={() => setDeletingRecord(null)}
+                disabled={deleteSubmitting}
+                className="px-3.5 py-2 text-xs font-semibold text-[#77736A] hover:text-[#29271F]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={deleteSubmitting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl disabled:opacity-50"
+              >
+                {deleteSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{deleteSubmitting ? "Deleting..." : "Delete Record"}</span>
               </button>
             </div>
           </div>
