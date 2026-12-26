@@ -130,44 +130,16 @@ export const DEFAULT_CATALOG = [
 export async function ensureDefaultProducts() {
   if (isProductsSeeded()) return;
 
-  const count = await prisma.product.count({
-    where: { companyId: DEFAULT_COMPANY_ID },
+  // Ensure default company exists without auto-seeding products into an empty catalog
+  await prisma.company.upsert({
+    where: { id: DEFAULT_COMPANY_ID },
+    update: {},
+    create: {
+      id: DEFAULT_COMPANY_ID,
+      name: "Vedro Food Products",
+    },
   });
 
-  if (count === 0) {
-    // Upsert default company first
-    await prisma.company.upsert({
-      where: { id: DEFAULT_COMPANY_ID },
-      update: {},
-      create: {
-        id: DEFAULT_COMPANY_ID,
-        name: "Vedro Food Products",
-      },
-    });
-
-    for (const item of DEFAULT_CATALOG) {
-      await prisma.product.upsert({
-        where: {
-          companyId_sku: {
-            companyId: DEFAULT_COMPANY_ID,
-            sku: item.sku,
-          },
-        },
-        update: {},
-        create: {
-          companyId: DEFAULT_COMPANY_ID,
-          sku: item.sku,
-          name: item.name,
-          unit: item.unit,
-          hsnCode: item.hsnCode,
-          costPricePaise: item.costPricePaise,
-          sellingPricePaise: item.sellingPricePaise,
-          reorderLevel: item.reorderLevel,
-          isActive: true,
-        },
-      });
-    }
-  }
   setProductsSeeded();
 }
 

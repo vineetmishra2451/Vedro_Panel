@@ -5,7 +5,7 @@
  * - In-flight Promise deduplication: Merges concurrent identical GET requests
  */
 
-const CACHE_PREFIX = "vedro_cache_";
+const CACHE_PREFIX = "vedro_cache_v2_";
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 interface CacheEnvelope<T> {

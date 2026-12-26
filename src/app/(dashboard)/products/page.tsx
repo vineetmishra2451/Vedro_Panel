@@ -219,7 +219,7 @@ export default function ProductsPage() {
   const [selectedDrawerProduct, setSelectedDrawerProduct] = useState<ProductRecord | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
 
-  const [products, setProducts] = useState<ProductRecord[]>(INITIAL_VEDRO_PRODUCTS);
+  const [products, setProducts] = useState<ProductRecord[]>([]);
   const [movements, setMovements] = useState<StockMovementRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(true);
@@ -289,9 +289,9 @@ export default function ProductsPage() {
   const [movementForm, setMovementForm] = useState({
     date: "2026-04-15",
     type: "PURCHASE",
-    productSku: INITIAL_VEDRO_PRODUCTS[0]?.sku || "",
+    productSku: "",
     quantity: "",
-    unitCostRupees: (INITIAL_VEDRO_PRODUCTS[0]?.costPricePaise / 100).toString() || "",
+    unitCostRupees: "",
     supplierName: "",
     invoiceRef: "",
     batchNumber: "",
